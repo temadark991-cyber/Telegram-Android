@@ -10,6 +10,8 @@ import android.util.SparseArray;
 import androidx.annotation.Nullable;
 
 import org.telegram.messenger.BuildConfig;
+import org.telegram.ui.Components.ForegroundDetector;
+import org.telegram.utils.settings.SharedSettings;
 
 import me.vkryl.core.reference.ReferenceList;
 
@@ -47,9 +49,20 @@ public final class Choreographer60FpsContent implements Choreographer.FrameCallb
         return sInstance;
     }
 
+    /** Wake an existing scheduler on foreground entry or a setting change. */
+    public static void ensureRunningIfInitialized() {
+        checkMainThread();
+        if (sInstance != null) {
+            sInstance.ensureRunning();
+        }
+    }
+
     // ── State ─────────────────────────────────────────────────────────────────
 
     private final Choreographer mChoreographer = Choreographer.getInstance();
+
+    // Remains true while a frame is pending OR executing, including reentrant registrations.
+    private boolean mFrameScheduled;
 
     /**
      * Persistent callback groups keyed by fps.
@@ -86,16 +99,19 @@ public final class Choreographer60FpsContent implements Choreographer.FrameCallb
     public void postInvalidateDrawable(Drawable drawable) {
         checkMainThread();
         mDrawablesToInvalidate.add(drawable);
+        ensureRunning();
     }
 
     public void postInvalidateDrawable30fps(Drawable drawable) {
         checkMainThread();
         mDrawablesToInvalidate30fps.add(drawable);
+        ensureRunning();
     }
 
     public void postInvalidateView(View view) {
         checkMainThread();
         mViewsToInvalidate.add(view);
+        ensureRunning();
     }
 
     /**
@@ -124,6 +140,7 @@ public final class Choreographer60FpsContent implements Choreographer.FrameCallb
             group.runnableCallbacksOnce = new ReferenceList<>();
         }
         group.runnableCallbacksOnce.add(callback);
+        ensureRunning();
     }
 
 
@@ -141,6 +158,7 @@ public final class Choreographer60FpsContent implements Choreographer.FrameCallb
         fps = Math.max(1, Math.min(fps, TARGET_FPS));
         removeFrameCallback(callback); // remove from any existing group first
         getOrCreateGroup(fps).runnableCallbacks.add(callback);
+        ensureRunning();
     }
 
     /**
@@ -158,6 +176,7 @@ public final class Choreographer60FpsContent implements Choreographer.FrameCallb
         fps = Math.max(1, Math.min(fps, TARGET_FPS));
         removeFrameCallback(callback); // remove from any existing group first
         getOrCreateGroup(fps).callbacks.add(callback);
+        ensureRunning();
     }
 
     /**
@@ -210,7 +229,51 @@ public final class Choreographer60FpsContent implements Choreographer.FrameCallb
     // ── Private implementation ────────────────────────────────────────────────
 
     private Choreographer60FpsContent() {
-        mChoreographer.postFrameCallback(this);
+        ensureRunning();
+    }
+
+    private void ensureRunning() {
+        if (!mFrameScheduled) {
+            mFrameScheduled = true;
+            mChoreographer.postFrameCallback(this);
+        }
+    }
+
+    private boolean shouldKeepScheduling() {
+        ForegroundDetector detector = ForegroundDetector.getInstance();
+        if (detector == null || !detector.isBackground() || !SharedSettings.backgroundOptimization.get()) {
+            return true;
+        }
+
+        // Never suspend registered work, even with no visible activity (e.g. media or calls).
+        if (hasLiveReferences(mDrawablesToInvalidate) || hasLiveReferences(mDrawablesToInvalidate30fps)
+                || hasLiveReferences(mViewsToInvalidate)) {
+            return true;
+        }
+        for (int i = 0; i < mGroups.size(); i++) {
+            CallbackGroup group = mGroups.valueAt(i);
+            if (hasLiveReferences(group.callbacks) || hasLiveReferences(group.runnableCallbacks)
+                    || (group.runnableCallbacksOnce != null && hasLiveReferences(group.runnableCallbacksOnce))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasLiveReferences(ReferenceList<?> references) {
+        if (!references.hasReferences()) {
+            return false;
+        }
+        // Weak references can outlive their targets. Fully consume the cached iterator
+        // (an early return would leave it locked), then discard only an entirely dead list.
+        boolean hasLive = false;
+        for (Object ignored : references) {
+            hasLive = true;
+        }
+        if (!hasLive) {
+            references.clear();
+        }
+        return hasLive;
     }
 
     @Override
@@ -227,7 +290,14 @@ public final class Choreographer60FpsContent implements Choreographer.FrameCallb
             }
         }
 
-        mChoreographer.postFrameCallback(this);
+        if (shouldKeepScheduling()) {
+            mChoreographer.postFrameCallback(this);
+        } else {
+            mFrameScheduled = false;
+            mLastVsyncNs = 0;
+            mAccumulatedNs = 0;
+            mCounter = 0;
+        }
     }
 
     private void dispatchFrame(long frameTimeNanos) {

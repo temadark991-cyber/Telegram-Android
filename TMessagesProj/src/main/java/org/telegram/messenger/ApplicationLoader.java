@@ -352,6 +352,7 @@ public class ApplicationLoader extends Application {
                 boolean wasInBackground = isBackground();
                 super.onActivityStarted(activity);
                 if (wasInBackground) {
+                    Choreographer60FpsContent.ensureRunningIfInitialized();
                     ensureCurrentNetworkGet(true);
                     SimBindController.onAppForeground();
                 }

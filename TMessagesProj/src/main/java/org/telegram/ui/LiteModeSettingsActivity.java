@@ -48,6 +48,7 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.FileLog;
+import org.telegram.messenger.utils.Choreographer60FpsContent;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.BackDrawable;
 import org.telegram.ui.ActionBar.BaseFragment;
@@ -159,6 +160,7 @@ public class LiteModeSettingsActivity extends BaseFragment {
                     ((TextCell) view).setChecked(!animations);
                 } else if (item.type == SWITCH_TYPE_BACKGROUND_OPTIMIZATION) {
                     ((TextCell) view).setChecked(SharedSettings.backgroundOptimization.toggle());
+                    Choreographer60FpsContent.ensureRunningIfInitialized();
                 }
             }
             GlassEngine.getCurrentGlassSettings();
