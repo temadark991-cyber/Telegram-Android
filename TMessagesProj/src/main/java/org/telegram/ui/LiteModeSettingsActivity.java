@@ -73,6 +73,7 @@ import org.telegram.ui.Components.Switch;
 import org.telegram.ui.Components.ThanosEffect;
 import org.telegram.utils.glass.BaseFragmentSimpleGlass;
 import org.telegram.utils.glass.GlassEngine;
+import org.telegram.utils.settings.SharedSettings;
 
 import java.util.ArrayList;
 
@@ -156,6 +157,8 @@ public class LiteModeSettingsActivity extends BaseFragment {
                     SharedConfig.setAnimationsEnabled(!animations);
                     editor.commit();
                     ((TextCell) view).setChecked(!animations);
+                } else if (item.type == SWITCH_TYPE_BACKGROUND_OPTIMIZATION) {
+                    ((TextCell) view).setChecked(SharedSettings.backgroundOptimization.toggle());
                 }
             }
             GlassEngine.getCurrentGlassSettings();
@@ -296,6 +299,9 @@ public class LiteModeSettingsActivity extends BaseFragment {
         items.add(Item.asSwitch(LocaleController.getString(R.string.LiteSmoothTransitions), SWITCH_TYPE_SMOOTH_TRANSITIONS));
         items.add(Item.asInfo(LocaleController.getString("LiteSmoothTransitionsInfo")));
 
+        items.add(Item.asSwitch(LocaleController.getString(R.string.ModBackgroundOptimization), SWITCH_TYPE_BACKGROUND_OPTIMIZATION));
+        items.add(Item.asInfo(LocaleController.getString(R.string.ModBackgroundOptimizationInfo)));
+
         adapter.setItems(oldItems, items);
     }
 
@@ -353,6 +359,7 @@ public class LiteModeSettingsActivity extends BaseFragment {
     private static final int VIEW_TYPE_SWITCH2 = 5;
 
     public static final int SWITCH_TYPE_SMOOTH_TRANSITIONS = 1;
+    private static final int SWITCH_TYPE_BACKGROUND_OPTIMIZATION = 2;
 
     private class Adapter extends AdapterWithDiffUtils {
 
@@ -426,6 +433,8 @@ public class LiteModeSettingsActivity extends BaseFragment {
                     SharedPreferences preferences = MessagesController.getGlobalMainSettings();
                     boolean animations = preferences.getBoolean("view_animations", true);
                     textCell.setTextAndCheck(item.text, animations, false);
+                } else if (item.type == SWITCH_TYPE_BACKGROUND_OPTIMIZATION) {
+                    textCell.setTextAndCheck(item.text, SharedSettings.backgroundOptimization.get(), false);
                 }
             }
         }

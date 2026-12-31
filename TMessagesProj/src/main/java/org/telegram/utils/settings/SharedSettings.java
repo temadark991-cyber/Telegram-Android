@@ -1,5 +1,7 @@
 package org.telegram.utils.settings;
 
+import android.os.Build;
+
 import org.telegram.ui.ActionBar.SimpleActionBarDoneButton;
 import org.telegram.utils.recorder.round.RoundVideoSession;
 import org.telegram.utils.recorder.audio.AudioRecordingSession;
@@ -32,6 +34,15 @@ public final class SharedSettings {
 
     public static final EnumSetting<SimpleActionBarDoneButton.Shape> headerDoneButtonShape =
         EnumSetting.of("header_done_button_shape", SimpleActionBarDoneButton.Shape.TEXT);
+
+    public static final BooleanSetting backgroundOptimization =
+        BooleanSetting.of("mod_background_optimization", isGalaxyM33(Build.MANUFACTURER, Build.MODEL));
+
+    private static boolean isGalaxyM33(String manufacturer, String model) {
+        return "samsung".equalsIgnoreCase(manufacturer) &&
+            ("SM-M336B".equalsIgnoreCase(model) || "SM-M336B/DS".equalsIgnoreCase(model) ||
+                "SM-M336BU".equalsIgnoreCase(model) || "SM-M336BU/DS".equalsIgnoreCase(model));
+    }
 
     private SharedSettings() {
     }

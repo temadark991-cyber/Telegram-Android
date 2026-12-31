@@ -263,4 +263,6 @@
     <string name="RemindTodayAt">\'Отправить сегодня в\' HH:mm</string>
     <string name="RemindDayAt">\'Отправить\' d MMM \'в\' HH:mm</string>
     <string name="RemindDayYearAt">\'Напомнить\' d MMM yyyy \'в\' HH:mm</string>
+    <string name="ModBackgroundOptimization">Оптимизация в фоне</string>
+    <string name="ModBackgroundOptimizationInfo">Останавливает холостые такты анимации в фоне, не отключая уведомления и звонки.</string>
 </resources>
