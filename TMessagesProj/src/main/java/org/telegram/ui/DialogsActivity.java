@@ -1681,6 +1681,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     public class DialogsRecyclerView extends BlurredRecyclerView implements StoriesListPlaceProvider.ClippedView {
 
         public boolean updateDialogsOnNextDraw;
+        private boolean avatarOptimizationRefreshPending;
         private boolean firstLayout = true;
         private boolean ignoreLayout;
         private final ViewPage parentPage;
@@ -1705,6 +1706,30 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             super(context);
             parentPage = page;
             additionalClipBottom = dp(200);
+        }
+
+        private void requestAvatarOptimizationRefresh() {
+            avatarOptimizationRefreshPending = true;
+            if (isAttachedToWindow() && isShown()) {
+                invalidate();
+            }
+        }
+
+        private void refreshAvatarOptimizationIfVisible() {
+            if (!avatarOptimizationRefreshPending || dialogsListFrozen || !isAttachedToWindow() || !isShown()
+                    || getWindowVisibility() != View.VISIBLE || !FeedReports.isOnView(DialogsActivity.this)
+                    || !getGlobalVisibleRect(new Rect())) {
+                return;
+            }
+            // A retained split-pane list may be visible even when the fragment is paused.
+            // Do not reload the adapter or change frozen data, row layout, or counters.
+            avatarOptimizationRefreshPending = false;
+            for (int i = 0; i < getChildCount(); i++) {
+                View child = getChildAt(i);
+                if (child instanceof DialogCell && child.getVisibility() == View.VISIBLE) {
+                    ((DialogCell) child).refreshListAvatarOptimization();
+                }
+            }
         }
 
         public void prepareSelectorForAnimation() {
@@ -1778,6 +1803,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
         @Override
         protected void dispatchDraw(Canvas canvas) {
+            if (avatarOptimizationRefreshPending) {
+                refreshAvatarOptimizationIfVisible();
+            }
             canvas.save();
             if (rightFragmentOpenedProgress > 0) {
                 canvas.clipRect(0, 0, AndroidUtilities.lerp(getMeasuredWidth(), dp(RightSlidingDialogContainer.getRightPaddingSize()), rightFragmentOpenedProgress), getMeasuredHeight());
@@ -2797,6 +2825,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
             observersGroup.addGlobal(NotificationCenter.emojiLoaded);
             if (!onlySelect) {
+                if (communityId == 0 && (initialDialogsType == DIALOGS_TYPE_DEFAULT || initialDialogsType == DIALOGS_TYPE_FOLDER1 || initialDialogsType == DIALOGS_TYPE_FOLDER2)) {
+                    observersGroup.addGlobal(NotificationCenter.modPerformanceOptimizationChanged);
+                }
                 observersGroup.addGlobal(NotificationCenter.closeSearchByActiveAction);
                 observersGroup.addGlobal(NotificationCenter.proxySettingsChanged);
                 observersGroup.add(NotificationCenter.filterSettingsUpdated);
@@ -7360,6 +7391,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     @Override
     public void onBecomeFullyVisible() {
         super.onBecomeFullyVisible();
+        invalidatePendingAvatarOptimizationRefresh();
         if (isArchive()) {
             SharedPreferences preferences = MessagesController.getGlobalMainSettings();
             boolean showArchiveHint = preferences.getBoolean("archivehint", true);
@@ -10683,7 +10715,15 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     @SuppressWarnings("unchecked")
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
-        if (id == NotificationCenter.dialogsNeedReload) {
+        if (id == NotificationCenter.modPerformanceOptimizationChanged) {
+            if (viewPages != null) {
+                for (ViewPage page : viewPages) {
+                    if (page != null && page.listView != null) {
+                        page.listView.requestAvatarOptimizationRefresh();
+                    }
+                }
+            }
+        } else if (id == NotificationCenter.dialogsNeedReload) {
             if (viewPages == null || dialogsListFrozen) {
                 return;
             }
@@ -11121,6 +11161,16 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }, 1000);
     }
 
+    private void invalidatePendingAvatarOptimizationRefresh() {
+        if (viewPages != null) {
+            for (ViewPage page : viewPages) {
+                if (page != null && page.listView != null && page.listView.avatarOptimizationRefreshPending && page.listView.isShown()) {
+                    page.listView.invalidate();
+                }
+            }
+        }
+    }
+
     private void setDialogsListFrozen(boolean frozen, boolean notify) {
         if (viewPages == null || dialogsListFrozen == frozen) {
             return;
@@ -11132,6 +11182,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }
         dialogsListFrozen = frozen;
         viewPages[0].dialogsAdapter.setDialogsListFrozen(frozen);
+        if (!frozen) {
+            invalidatePendingAvatarOptimizationRefresh();
+        }
         if (!frozen && notify) {
             if (viewPages[0].listView.isComputingLayout()) {
                 viewPages[0].listView.post(() -> viewPages[0].dialogsAdapter.notifyDataSetChanged());

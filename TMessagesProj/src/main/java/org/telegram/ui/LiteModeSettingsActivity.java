@@ -44,6 +44,7 @@ import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.LiteMode;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.Utilities;
@@ -161,6 +162,7 @@ public class LiteModeSettingsActivity extends BaseFragment {
                 } else if (item.type == SWITCH_TYPE_BACKGROUND_OPTIMIZATION) {
                     ((TextCell) view).setChecked(SharedSettings.backgroundOptimization.toggle());
                     Choreographer60FpsContent.ensureRunningIfInitialized();
+                    NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.modPerformanceOptimizationChanged);
                 }
             }
             GlassEngine.getCurrentGlassSettings();

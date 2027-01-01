@@ -994,6 +994,13 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         ordinaryUserAvatarBound = true;
     }
 
+    /** Rebind only the avatar, leaving the dialog row layout and metadata untouched. */
+    public void refreshListAvatarOptimization() {
+        if (isAttachedToWindow() && ordinaryUserAvatarBound && user != null && ordinaryUserAvatarStatic != shouldUseStaticListAvatar()) {
+            bindOrdinaryUserAvatar(user);
+        }
+    }
+
     public void setPreloader(DialogsAdapter.DialogsPreloader preloader) {
         this.preloader = preloader;
     }
