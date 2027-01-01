@@ -1,0 +1,505 @@
+# Synthetic Java-only diagnostics. No native build/R8, APK, key, upload, install or real credentials.
+name: Telegram 13.5.0 M33 foreground Java artifact diagnostics
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['mod/perf-m33-phase5-foreground']
+    paths: ['.github/workflows/ci-phase5-foreground-java-preflight.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: telegram-13-5-m33-phase5-foreground-java-preflight
+  cancel-in-progress: false
+
+env:
+  REVIEWED_SOURCE_REPO: temadark991-cyber/Telegram-Android
+  REVIEWED_SOURCE_SHA: 01ce93eda1373ac395c03c1887d30bec186b8166
+  M33_BASE_PACKAGE: dev.temadark.m33messenger
+  M33_FINAL_PACKAGE: dev.temadark.m33messenger.web
+
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: "Checkout only reviewed public application source"
+        uses: "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803"
+        with:
+          repository: "${{ env.REVIEWED_SOURCE_REPO }}"
+          ref: "${{ env.REVIEWED_SOURCE_SHA }}"
+          path: "source"
+          fetch-depth: "1"
+          persist-credentials: "false"
+
+      - name: "Verify source and fetch pinned submodules"
+        working-directory: "source"
+        shell: "bash"
+        run: |
+          test "$(git rev-parse HEAD)" = "$REVIEWED_SOURCE_SHA"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          git submodule update --init --recursive --depth=1 --jobs=2
+          git submodule status --recursive
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: "Java 17"
+        uses: "actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880"
+        with:
+          distribution: "temurin"
+          java-version: "17"
+          overwrite-settings: "false"
+
+      - name: "Exact Android toolchain"
+        shell: "bash"
+        run: |
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK missing}}"
+          sdkmanager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager" ]]; then
+            sdkmanager="$(command -v sdkmanager)"
+          fi
+          (set +o pipefail; yes | "$sdkmanager" --sdk_root="$sdk_root" --licenses)
+          "$sdkmanager" --sdk_root="$sdk_root" --install \
+            "platform-tools" "platforms;android-36" "build-tools;36.0.0" \
+            "ndk;27.2.12479018" "cmake;3.22.1"
+          java -version
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: "Exact private packaging patch using nonfunctional fixture only"
+        working-directory: "source"
+        shell: "bash"
+        env:
+          M33_TELEGRAM_API_ID: "2147483647"
+          M33_TELEGRAM_API_HASH: "00000000000000000000000000000000"
+          M33_MAPS_API_KEY: ""
+        run: |
+          set +x
+          umask 077
+          # Never display a secret-bearing file, raw diff, or subprocess error.
+          python3 - <<'PY'
+          import json, os, re, subprocess, sys
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          def die(msg):
+              sys.exit(msg)
+
+          # Exact reviewed foreground source blobs, including all no-push gates and the fixture.
+          guards = {
+              "gradle.properties": "45d980023d687eddf933c7b23ec97e09fc3bda35",
+              "TMessagesProj/build.gradle": "a7b49815c866a67b6f58f55457fd4d0d71e2cf65",
+              "TMessagesProj_AppStandalone/build.gradle": "41896b10b8444c2a379dc46533acda76e390fdf7",
+              "TMessagesProj/src/main/java/org/telegram/messenger/ApplicationLoader.java": "b6edb47ccd3e38f81544e25d416cae018e66e7e2",
+              "TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java": "63dfbc12959b12fd6c96388bad2a2dff30ce1ef1",
+              "TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java": "7eefe8ee14dff9e033b7262962fdf4dce7cda686",
+              "TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java": "de5d805cbdf66ba7daca913869e527f8aa997afe",
+              "TMessagesProj/src/main/java/org/telegram/ui/PassportActivity.java": "e4ef527e3fefab8f76a991f22f550eafa53fcacf",
+              "TMessagesProj/src/main/java/org/telegram/messenger/simbinding/SimBindActivity.java": "2cb0d8df23a11a953aae6bac5ccb15092c37865d",
+              "TMessagesProj/config/release/AndroidManifest_standalone.xml": "53e0fa790c74e8f13cb7e20ccc5f3e30f0a6c8c7",
+              "TMessagesProj/src/main/AndroidManifest.xml": "c71a4cb2d15d4b7b32e5f4fddbcad6a66a372d30",
+              "TMessagesProj/src/main/res/xml/private_mod_data_extraction_rules.xml": "4d7b9f07accbc7d12687c22de67c4782c89c5862",
+              "TMessagesProj/google-services.json": "640e841b2d2e2a72fe79193ea0130161fb291b2a",
+              "TMessagesProj_AppStandalone/google-services.json": "640e841b2d2e2a72fe79193ea0130161fb291b2a",
+              "TMessagesProj/config/mod-no-push/google-services.fixture.json": "d2bbf67d44510fe7e9b54d222383e9af5bdb20b2",
+              "TMessagesProj/src/main/java/org/telegram/messenger/FirebasePhoneNumberVerificationHelper.java": "6bebe90bbdbf5181d9df82708edf4361ef3a2c23",
+              "TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java": "9ab280e66ae5662bbbc4d658ebc3461b4ae317df",
+              "TMessagesProj/src/main/java/org/telegram/messenger/PushListenerController.java": "56d4e3e3d2817d9eb497b920231db3d2013ab272",
+              "TMessagesProj/src/main/java/org/telegram/messenger/SharedConfig.java": "c70066d013fdcf652258e1f15230c70e6faa9013",
+              "TMessagesProj/src/main/java/org/telegram/messenger/UserConfig.java": "8e9776f5081d96a3944f38ff7a594f80e4a5bf1d",
+              "TMessagesProj/src/main/java/org/telegram/tgnet/ConnectionsManager.java": "48934027dc5dc436bd45e8408991c74caa70f2d3",
+          }
+          for name, blob in guards.items():
+              try:
+                  got = subprocess.check_output(["git", "hash-object", name], text=True, stderr=subprocess.DEVNULL).strip()
+              except Exception:
+                  die("Missing guarded source file: " + name)
+              if got != blob:
+                  die("Reviewed source changed; re-audit guard: " + name)
+
+          if Path("TMessagesProj/src/main/java/org/telegram/messenger/GcmPushListenerService.java").exists():
+              die("Removed GCM listener source unexpectedly present")
+
+          api_id = os.environ.get("M33_TELEGRAM_API_ID", "")
+          api_hash = os.environ.get("M33_TELEGRAM_API_HASH", "")
+          maps_key = os.environ.get("M33_MAPS_API_KEY", "")
+          package = os.environ["M33_FINAL_PACKAGE"]
+          if not re.fullmatch(r"[1-9][0-9]{0,9}", api_id) or int(api_id) > 2147483647:
+              die("M33_TELEGRAM_API_ID missing or invalid (positive integer)")
+          if not re.fullmatch(r"[a-fA-F0-9]{32}", api_hash):
+              die("M33_TELEGRAM_API_HASH missing or invalid")
+          if maps_key and not re.fullmatch(r"AIza[A-Za-z0-9_-]{35}", maps_key):
+              die("Optional M33_MAPS_API_KEY invalid")
+          fixture = Path("TMessagesProj/config/mod-no-push/google-services.fixture.json")
+          fixture_bytes = fixture.read_bytes()
+          try:
+              cfg = json.loads(fixture_bytes)
+              assert cfg["project_info"] == {"project_number": "000000000000", "project_id": "synthetic-foreground.invalid", "storage_bucket": "synthetic-foreground.invalid"}
+              assert len(cfg["client"]) == 3
+              assert {c["client_info"]["android_client_info"]["package_name"] for c in cfg["client"]} == {"org.telegram.messenger", os.environ["M33_BASE_PACKAGE"], package}
+              for c in cfg["client"]:
+                  assert c["client_info"]["mobilesdk_app_id"] == "1:000000000000:android:0000000000000000000000"
+                  assert c["api_key"] == [{"current_key": "SYNTHETIC_NONFUNCTIONAL_TEST_ONLY"}] and c["oauth_client"] == []
+                  assert c["services"] == {"appinvite_service": {"other_platform_oauth_client": []}}
+          except Exception:
+              die("Reviewed nonfunctional Google compile fixture invalid")
+
+          props = Path("gradle.properties")
+          lib = Path("TMessagesProj/build.gradle")
+          app = Path("TMessagesProj_AppStandalone/build.gradle")
+          bv = Path("TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java")
+          launch = Path("TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java")
+          login = Path("TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java")
+          passport = Path("TMessagesProj/src/main/java/org/telegram/ui/PassportActivity.java")
+          sim = Path("TMessagesProj/src/main/java/org/telegram/messenger/simbinding/SimBindActivity.java")
+          manifest = Path("TMessagesProj/config/release/AndroidManifest_standalone.xml")
+          main_manifest = Path("TMessagesProj/src/main/AndroidManifest.xml")
+          dummy = bv.read_text()
+          m_id = re.search(r"public static int APP_ID\s*=\s*(\d+)\s*;", dummy)
+          m_hash = re.search(r'public static String APP_HASH\s*=\s*"([^"]+)"\s*;', dummy)
+          if not m_id or not m_hash:
+              die("Expected upstream API declarations changed")
+          if api_id == m_id.group(1) or api_hash.lower() == m_hash.group(1).lower():
+              die("The official/dummy API credential must not be used")
+
+          # Do not put credential values in checked-out Java/Gradle source.
+          # Only generated BuildConfig in ephemeral output contains API values.
+          def replace(path, text, before, after, count=1):
+              if text.count(before) != count:
+                  die("Expected guarded anchor missing or ambiguous: " + str(path))
+              return text.replace(before, after)
+          def regex(path, text, pattern, after, count=1):
+              out, found = re.subn(pattern, lambda _: after, text, flags=re.M)
+              if found != count:
+                  die("Expected guarded declaration changed: " + str(path))
+              return out
+
+          changes = {}
+          changes[props] = replace(props, props.read_text(), "APP_PACKAGE=org.telegram.messenger",
+                                   "APP_PACKAGE=" + os.environ["M33_BASE_PACKAGE"])
+          lib_src = lib.read_text()
+          if "PRIVATE_MOD" not in lib_src or "modPrivate" not in lib_src or "MOD_NO_PUSH" not in lib_src or "modNoPush" not in lib_src:
+              die("Required Phase5 private isolation opt-in absent")
+          lib_src = replace(lib, lib_src, "    defaultConfig {\n        minSdk 23",
+                            '    defaultConfig {\n'
+                            '        ndk { abiFilters "arm64-v8a" }\n'
+                            '        buildConfigField "int", "M33_API_ID", System.getenv("M33_TELEGRAM_API_ID")\n'
+                            '        buildConfigField "String", "M33_API_HASH", "\\\"" + System.getenv("M33_TELEGRAM_API_HASH") + "\\\""\n'
+                            '        minSdk 23')
+          changes[lib] = lib_src
+          app_src = app.read_text()
+          app_src = replace(app, app_src, '                abiFilters "armeabi-v7a", "arm64-v8a", "x86", "x86_64"', '                abiFilters "arm64-v8a"')
+          # UNSIGNED standalone. Only the later signing step receives key secrets.
+          app_src = replace(app, app_src, "            signingConfig signingConfigs.release", "            signingConfig = null")
+          app_src = replace(app, app_src, "    defaultConfig.applicationId = APP_PACKAGE",
+                            '    defaultConfig.applicationId = APP_PACKAGE\n'
+                            '    defaultConfig.manifestPlaceholders["m33MapsApiKey"] = System.getenv("M33_MAPS_API_KEY") ?: ""')
+          changes[app] = app_src
+
+          b = dummy
+          b = regex(bv, b, r"^(\s*public static int APP_ID\s*=\s*)\d+\s*;", "    public static int APP_ID = BuildConfig.M33_API_ID;")
+          b = regex(bv, b, r'^(\s*public static String APP_HASH\s*=\s*)"[^"]+"\s*;', "    public static String APP_HASH = BuildConfig.M33_API_HASH;")
+          for field in ("SAFETYNET_KEY", "GOOGLE_AUTH_CLIENT_ID", "HUAWEI_APP_ID"):
+              b = regex(bv, b, rf'^([ \t]*public static String {field}\s*=\s*)"[^"]*"\s*;', f'    public static String {field} = "";')
+          for field, value in (("CHECK_UPDATES", "false"), ("SUPPORTS_PASSKEYS", "false"),
+                               ("IS_BILLING_UNAVAILABLE", "true")):
+              b = regex(bv, b, rf"^([ \t]*public static boolean {field}\s*=\s*)(?:true|false)\s*;", f"    public static boolean {field} = {value};")
+          b = replace(bv, b, "public static boolean SUPPORTS_FPNV = !BuildConfig.MOD_NO_PUSH;", "public static boolean SUPPORTS_FPNV = false;")
+          # Do not advertise official-only SMS hash / Firebase auto-auth.
+          b = regex(bv, b, r'^[ \t]*return ApplicationLoader\.isStandaloneBuild\(\) \? "[^"]+" : \(DEBUG_VERSION \? "[^"]+" : "[^"]+"\);', '        return "";')
+          b = regex(bv, b, r'^[ \t]*public static String PLAYSTORE_APP_URL = "[^"]+";', '    public static String PLAYSTORE_APP_URL = "https://github.com/temadark991-cyber/m33-private-build/actions";')
+          b = regex(bv, b, r'^[ \t]*public static String HUAWEI_STORE_URL = "[^"]+";', '    public static String HUAWEI_STORE_URL = "https://github.com/temadark991-cyber/m33-private-build/actions";')
+          b = replace(bv, b, "LOGS_ENABLED = DEBUG_VERSION || sharedPreferences.getBoolean(\"logsEnabled\", DEBUG_VERSION);", "LOGS_ENABLED = false;")
+          changes[bv] = b
+
+          lp = launch.read_text()
+          lp = replace(launch, lp,
+                       "        if (!force && !BuildVars.CHECK_UPDATES) {\n            return;\n        }",
+                       "        if (!BuildVars.CHECK_UPDATES) {\n            if (progress != null) {\n                progress.end();\n            }\n            return;\n        }")
+          # The reviewed source itself gates these auth paths; preserve those gates.
+          gate = "!BuildConfig.MOD_NO_PUSH && PushListenerController.GooglePushListenerServiceProvider.INSTANCE.hasServices()"
+          if lp.count(gate) != 1:
+              die("Foreground phone-confirm guard changed")
+          changes[launch] = lp
+          if login.read_text().count("!BuildConfig.MOD_NO_PUSH && PushListenerController.GooglePushListenerServiceProvider.INSTANCE.hasServices()") != 1:
+              die("Foreground login guard changed")
+          if login.read_text().count('!BuildConfig.MOD_NO_PUSH && params.getBoolean("googleSignInAllowed")') != 2:
+              die("Foreground Google OAuth visibility guards changed")
+          for path in (passport, sim):
+              if path.read_text().count(gate) != 1:
+                  die("Foreground server-code guard changed: " + str(path))
+
+          mp = manifest.read_text()
+          mp = replace(manifest, mp, 'android:label="@string/AppName"', 'android:label="M33 Messenger (foreground test)"')
+          mp = regex(manifest, mp,
+                     r'^[ \t]*<meta-data android:name="com\.google\.android\.maps\.v2\.API_KEY" android:value="[^"]+" />',
+                     '        <meta-data android:name="com.google.android.maps.v2.API_KEY" android:value="${m33MapsApiKey}" />')
+          changes[manifest] = mp
+          mmain = main_manifest.read_text()
+          for name, value in (("allowBackup", "modAllowBackup"), ("restoreAnyVersion", "modAllowBackup"),
+                              ("fullBackupContent", "modFullBackupContent"), ("dataExtractionRules", "modDataExtractionRules")):
+              if (f'android:{name}="' + "$" + "{" + value + '}"') not in mmain:
+                  die("Required Phase5 backup/restore manifest placeholder missing")
+          if mmain.count('android:enabled="${modSystemContactsEnabled}"') != 3 or mmain.count('android:exported="${modSystemContactsEnabled}"') != 3 or 'android:mimeType="${modContactProfileMime}"' not in mmain:
+              die("Required Phase5 Android contact authority isolation missing")
+          rule = ET.parse("TMessagesProj/src/main/res/xml/private_mod_data_extraction_rules.xml").getroot()
+          domains = {"root", "file", "database", "sharedpref", "external", "device_root",
+                     "device_file", "device_database", "device_sharedpref"}
+          for section in ("cloud-backup", "device-transfer"):
+              node = rule.find(section)
+              if node is None or {e.get("domain") for e in node.findall("exclude") if e.get("path") == "./"} != domains or node.findall("include"):
+                  die("Reviewed private extraction rules do not exclude every domain")
+          for path, data in changes.items():
+              path.write_text(data)
+          # Exact checked-in synthetic fixture only; no Firebase credentials or runtime initialization.
+          for path in (Path("TMessagesProj/google-services.json"), Path("TMessagesProj_AppStandalone/google-services.json")):
+              path.write_bytes(fixture_bytes)
+              path.chmod(0o600)
+          print("Private compile configuration validated (no credential values printed)")
+          PY
+
+      - name: Observe actual AGP Java task graph and BuildConfig artifacts (no native assembly)
+        working-directory: source
+        shell: bash
+        env:
+          M33_TELEGRAM_API_ID: "2147483647"
+          M33_TELEGRAM_API_HASH: "00000000000000000000000000000000"
+          M33_MAPS_API_KEY: ""
+        run: |
+          set +x
+          umask 077
+          work="$RUNNER_TEMP/m33-private-build"
+          mkdir -p "$work"
+          export GRADLE_USER_HOME="$work/gradle"
+          # Temporary runner-only init script: read declared JavaCompile outputs/classpath,
+          # not source names or guessed artifact paths. No task changes committed.
+          cat >"$work/preflight.init.gradle" <<'GROOVY'
+          import groovy.json.JsonOutput
+          gradle.projectsEvaluated {
+              def captures = [
+                  [project: ':TMessagesProj', task: 'compileReleaseJavaWithJavac', file: 'library-javac.json'],
+                  [project: ':TMessagesProj_AppStandalone', task: 'compileAfatStandaloneJavaWithJavac', file: 'app-javac.json']
+              ]
+              captures.each { spec ->
+                  gradle.rootProject.project(spec.project).tasks.named(spec.task).configure { t ->
+                      t.doLast {
+                          def out = new File(System.getenv('RUNNER_TEMP'), 'm33-private-build/' + spec.file)
+                          out.text = JsonOutput.toJson([task: t.path,
+                              destination: t.destinationDirectory.get().asFile.absolutePath,
+                              classpath: t.classpath.files.collect { it.absolutePath }])
+                      }
+                  }
+              }
+          }
+          GROOVY
+          opts=(--no-daemon --no-parallel --max-workers=2 --console=plain --no-build-cache --no-configuration-cache -PmodPrivate=true -PmodNoPush=true -PAPP_PACKAGE=dev.temadark.m33messenger --init-script "$work/preflight.init.gradle")
+          java_tasks=(:TMessagesProj:compileReleaseJavaWithJavac :TMessagesProj_AppStandalone:compileAfatStandaloneJavaWithJavac)
+          run_gradle() {
+            local label="$1"
+            shift
+            if ! ./gradlew "${opts[@]}" "$@" >"$work/gradle.log" 2>&1; then
+              echo "$label failed; only recognized task names/status follow (no raw log or values)" >&2
+              python3 - "$work/gradle.log" <<'PY'
+          import re,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text(errors="replace").splitlines()
+          ansi=re.compile(r"\x1b\[[0-9;]*m")
+          pattern=re.compile(r"^(?:> Task )?(:[A-Za-z0-9_.:-]+)(?:\s+(SKIPPED|UP-TO-DATE|NO-SOURCE|FROM-CACHE|FAILED|EXECUTED))?$")
+          records=[]
+          for line in lines:
+              m=pattern.fullmatch(ansi.sub("", line).strip())
+              if m: records.append(" ".join(v for v in m.groups() if v))
+          print("Recognized task records:",len(records))
+          for line in records[-35:]:print(line)
+          PY
+              exit 1
+            fi
+          }
+          run_gradle "Java task graph" --dry-run "${java_tasks[@]}"
+          python3 - "$work/gradle.log" <<'PY'
+          import re,sys
+          from pathlib import Path
+          ansi=re.compile(r"\x1b\[[0-9;]*m")
+          records=[]
+          for line in Path(sys.argv[1]).read_text(errors="replace").splitlines():
+              m=re.fullmatch(r"(?:> Task )?(:[A-Za-z0-9_.:-]+)\s+(SKIPPED|UP-TO-DATE|NO-SOURCE|FROM-CACHE|FAILED|EXECUTED)",ansi.sub("",line).strip())
+              if m: records.append(m.groups())
+          print("Actual Java dry-run task graph count:",len(records))
+          selected=[(a,b) for a,b in records if re.search(r"BuildConfig|JavaWithJavac|Lib.*(?:Jar|Dir)|GoogleServices|CMake|Native|NdkBuild|R8|JsonModel",a,re.I)]
+          print("Relevant task count:",len(selected))
+          for a,b in selected[:70]:print(a,b)
+          for expected in (":TMessagesProj:compileReleaseJavaWithJavac", ":TMessagesProj_AppStandalone:compileAfatStandaloneJavaWithJavac"):
+              count=sum(a==expected for a,b in records)
+              print("Required Java task count:",expected,count)
+              if count!=1:sys.exit("Missing or ambiguous requested Java compile task; no build")
+          unwanted=[a for a,b in records if re.search(r"(?:CMake|NdkBuild|externalNative|JsonModel|R8)",a,re.I)]
+          if unwanted:sys.exit("Java preflight graph includes native or R8 tasks; refusing to run")
+          PY
+          run_gradle "Java-only preflight" "${java_tasks[@]}"
+          echo "Java-only preflight compiled; inspect actual task artifacts below"
+          python3 - <<'PY'
+          import json, os, re, sys, zipfile
+          from pathlib import Path
+          WORKSPACE=Path.cwd().resolve()
+          work=Path(os.environ["RUNNER_TEMP"])/"m33-private-build"
+          gradle_home=Path(os.environ["GRADLE_USER_HOME"]).resolve()
+          def label(p):
+              p=p.resolve()
+              if p.is_relative_to(WORKSPACE):return str(p.relative_to(WORKSPACE))
+              if p.is_relative_to(gradle_home):return "gradle-cache/" + str(p.relative_to(gradle_home))
+              return "external-classpath/" + p.name
+          rel="org/telegram/messenger/BuildConfig.class"
+          class ParseError(Exception):
+              pass
+
+          class Reader:
+              def __init__(self, data):
+                  self.data = memoryview(data)
+                  self.pos = 0
+              def take(self, n):
+                  if n < 0 or self.pos + n > len(self.data):
+                      raise ParseError()
+                  v = self.data[self.pos:self.pos+n]
+                  self.pos += n
+                  return v
+              def u1(self): return int.from_bytes(self.take(1), "big")
+              def u2(self): return int.from_bytes(self.take(2), "big")
+              def u4(self): return int.from_bytes(self.take(4), "big")
+
+          def constants(data):
+              r = Reader(data)
+              if r.u4() != 0xcafebabe:
+                  raise ParseError()
+              r.u2(); major = r.u2()
+              if not 52 <= major <= 66:
+                  raise ParseError()
+              count = r.u2()
+              pool = [None] * count
+              i = 1
+              while i < count:
+                  tag = r.u1()
+                  if tag == 1:
+                      value = bytes(r.take(r.u2())).decode("utf-8", "replace")
+                  elif tag == 3:
+                      value = int.from_bytes(r.take(4), "big", signed=True)
+                  elif tag == 4:
+                      value = bytes(r.take(4))
+                  elif tag in (5, 6):
+                      value = bytes(r.take(8))
+                      pool[i] = (tag, value)
+                      i += 2
+                      continue
+                  elif tag in (7, 8, 16, 19, 20):
+                      value = r.u2()
+                  elif tag in (9, 10, 11, 12, 17, 18):
+                      value = (r.u2(), r.u2())
+                  elif tag == 15:
+                      value = (r.u1(), r.u2())
+                  else:
+                      raise ParseError()
+                  pool[i] = (tag, value)
+                  i += 1
+              def entry(index, tag):
+                  if not 0 < index < len(pool) or not pool[index] or pool[index][0] != tag:
+                      raise ParseError()
+                  return pool[index][1]
+              def utf(index): return entry(index, 1)
+              r.u2()
+              if utf(entry(r.u2(), 7)) != "org/telegram/messenger/BuildConfig":
+                  raise ParseError()
+              if utf(entry(r.u2(), 7)) != "java/lang/Object":
+                  raise ParseError()
+              r.take(r.u2() * 2)
+              values = {}
+              seen = set()
+              for _ in range(r.u2()):
+                  flags, name, desc = r.u2(), utf(r.u2()), utf(r.u2())
+                  if name in seen:
+                      raise ParseError()
+                  seen.add(name)
+                  const = None
+                  for _ in range(r.u2()):
+                      att, length = utf(r.u2()), r.u4()
+                      if att == "ConstantValue":
+                          if length != 2 or const is not None:
+                              raise ParseError()
+                          const = r.u2()
+                      else:
+                          r.take(length)
+                  if name not in required:
+                      continue
+                  if flags & 0x19 != 0x19 or const is None:
+                      raise ParseError()
+                  expected_desc, _ = required[name]
+                  if desc != expected_desc:
+                      raise ParseError()
+                  value = utf(entry(const, 8)) if desc == "Ljava/lang/String;" else entry(const, 3)
+                  values[name] = (desc, value)
+              if values != required:
+                  raise ParseError()
+              return values
+
+          def safe_const(data):
+              try:return constants(data)==required
+              except Exception:return False
+          api_id=os.environ["M33_TELEGRAM_API_ID"];api_hash=os.environ["M33_TELEGRAM_API_HASH"]
+          required={
+              "PRIVATE_MOD":("Z",1),"MOD_NO_PUSH":("Z",1),
+              "DEBUG_VERSION":("Z",0),"DEBUG_PRIVATE_VERSION":("Z",0),
+              "BUILD_TYPE":("Ljava/lang/String;","release"),
+              "LIBRARY_PACKAGE_NAME":("Ljava/lang/String;","org.telegram.messenger"),
+              "M33_API_ID":("I",int(api_id)),"M33_API_HASH":("Ljava/lang/String;",api_hash),
+          }
+          def class_entries(p):
+              if p.is_dir():
+                  f=p/rel
+                  return (1,safe_const(f.read_bytes())) if f.is_file() else (0,False)
+              if p.is_file() and p.suffix in (".jar",".zip",".aar"):
+                  try:
+                      with zipfile.ZipFile(p) as z:
+                          matches=z.namelist().count(rel)
+                          return matches,matches==1 and safe_const(z.read(rel))
+                  except (OSError,zipfile.BadZipFile):return 0,False
+              return 0,False
+          lib_build=WORKSPACE/"TMessagesProj/build"
+          sources=sorted(lib_build.rglob("BuildConfig.java"))
+          class_files=sorted(p for p in lib_build.rglob("BuildConfig.class") if p.as_posix().endswith("/"+rel))
+          discovered=[]
+          for p in sorted(lib_build.rglob("*.jar")):
+              count,match=class_entries(p)
+              if count:discovered.append((p,count,match))
+          print(f"Observed module BuildConfig candidates: sources={len(sources)}, classes={len(class_files)}, jars={len(discovered)}")
+          for p in sources[:12]:
+              print(" source",label(p),"namespace_match",bool(re.search(r"\bpackage\s+org\.telegram\.messenger\s*;",p.read_text(errors="replace"))))
+          for p in class_files[:12]:print(" class",label(p),"constants_match",safe_const(p.read_bytes()))
+          for p,n,match in discovered[:12]:print(" jar",label(p),"class_entries",n,"constants_match",match)
+          captures=[]
+          for filename,expected in (("library-javac.json",":TMessagesProj:compileReleaseJavaWithJavac"),("app-javac.json",":TMessagesProj_AppStandalone:compileAfatStandaloneJavaWithJavac")):
+              f=work/filename
+              if not f.is_file():sys.exit("Actual JavaCompile task capture missing: "+filename)
+              info=json.loads(f.read_text())
+              if info.get("task")!=expected:sys.exit("JavaCompile task identity mismatch")
+              captures.append(info)
+              print(" Actual JavaCompile task",expected,"destination",label(Path(info["destination"])),"classpath_entries",len(info["classpath"]))
+          library_dest=Path(captures[0]["destination"]).resolve()
+          count,match=class_entries(library_dest)
+          print(" Library declared destination BuildConfig entries",count,"constants_match",match)
+          cp_matches=[]
+          for raw in dict.fromkeys(captures[1]["classpath"]):
+              p=Path(raw).resolve(); count,match=class_entries(p)
+              if count:cp_matches.append((p,count,match))
+          print(" Actual app compiler classpath BuildConfig providers",len(cp_matches))
+          for p,n,match in cp_matches[:12]:print(" provider",label(p),"class_entries",n,"constants_match",match)
+          if not library_dest.is_relative_to(lib_build) or class_entries(library_dest)!=(1,True):
+              sys.exit("Declared library JavaCompile output does not contain one verified BuildConfig class")
+          if len(cp_matches)!=1 or cp_matches[0][1:]!=(1,True):
+              sys.exit("Actual app compiler classpath lacks exactly one verified BuildConfig provider")
+          print("Actual library JavaCompile class and exact app-consumed classpath BuildConfig verified; values not printed")
+          PY
+          # No assemble, native build, R8, signing, or artifact; cleanup always.
+
+      - name: "Remove disposable build source and temp credentials"
+        if: "always()"
+        shell: "bash"
+        run: |
+          rm -rf -- "$GITHUB_WORKSPACE/source" "$RUNNER_TEMP/m33-private-build"
