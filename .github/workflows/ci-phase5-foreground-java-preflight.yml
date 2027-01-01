@@ -271,48 +271,56 @@ jobs:
           work="$RUNNER_TEMP/m33-private-build"
           mkdir -p "$work"
           export GRADLE_USER_HOME="$work/gradle"
-          # Temporary runner-only init script: read declared JavaCompile outputs/classpath,
-          # not source names or guessed artifact paths. No task changes committed.
-          cat >"$work/preflight.init.gradle" <<'GROOVY'
-          import groovy.json.JsonOutput
-          gradle.projectsEvaluated {
-              def captures = [
-                  [project: ':TMessagesProj', task: 'compileReleaseJavaWithJavac', file: 'library-javac.json'],
-                  [project: ':TMessagesProj_AppStandalone', task: 'compileAfatStandaloneJavaWithJavac', file: 'app-javac.json']
-              ]
-              captures.each { spec ->
-                  gradle.rootProject.project(spec.project).tasks.named(spec.task).configure { t ->
-                      t.doLast {
-                          def out = new File(System.getenv('RUNNER_TEMP'), 'm33-private-build/' + spec.file)
-                          out.text = JsonOutput.toJson([task: t.path,
-                              destination: t.destinationDirectory.get().asFile.absolutePath,
-                              classpath: t.classpath.files.collect { it.absolutePath }])
-                      }
-                  }
-              }
-          }
-          GROOVY
-          opts=(--no-daemon --no-parallel --max-workers=2 --console=plain --no-build-cache --no-configuration-cache -PmodPrivate=true -PmodNoPush=true -PAPP_PACKAGE=dev.temadark.m33messenger --init-script "$work/preflight.init.gradle")
+          # First reproduce previously passing vanilla Gradle, without any init hook.
+          opts=(--no-daemon --no-parallel --max-workers=2 --console=plain --no-build-cache --no-configuration-cache -PmodPrivate=true -PmodNoPush=true -PAPP_PACKAGE=dev.temadark.m33messenger)
           java_tasks=(:TMessagesProj:compileReleaseJavaWithJavac :TMessagesProj_AppStandalone:compileAfatStandaloneJavaWithJavac)
           run_gradle() {
             local label="$1"
             shift
             if ! ./gradlew "${opts[@]}" "$@" >"$work/gradle.log" 2>&1; then
-              echo "$label failed; only recognized task names/status follow (no raw log or values)" >&2
+              echo "$label failed; sanitized failure categories and recognized task paths follow" >&2
               python3 - "$work/gradle.log" <<'PY'
           import re,sys
           from pathlib import Path
           lines=Path(sys.argv[1]).read_text(errors="replace").splitlines()
           ansi=re.compile(r"\x1b\[[0-9;]*m")
           pattern=re.compile(r"^(?:> Task )?(:[A-Za-z0-9_.:-]+)(?:\s+(SKIPPED|UP-TO-DATE|NO-SOURCE|FROM-CACHE|FAILED|EXECUTED))?$")
-          records=[]
-          for line in lines:
-              m=pattern.fullmatch(ansi.sub("", line).strip())
-              if m: records.append(" ".join(v for v in m.groups() if v))
+          records=[];categories=[];exceptions=[];locations=[]
+          def add(xs, v):
+              if v not in xs and len(xs)<20:xs.append(v)
+          for raw in lines:
+              line=ansi.sub("",raw).strip()
+              m=pattern.fullmatch(line)
+              if m:records.append(" ".join(v for v in m.groups() if v))
+              # No unstructured exception message, arguments, or raw build-log text is emitted.
+              for name,expr in (("init script compile",r"Could not compile initialization script|initialization script.*startup failed"),
+                                ("init script evaluation",r"A problem occurred evaluating initialization script"),
+                                ("settings evaluation",r"A problem occurred evaluating settings"),
+                                ("project evaluation",r"A problem occurred evaluating project"),
+                                ("missing method",r"Could not find method|No signature of method|MissingMethodException"),
+                                ("missing property",r"Could not get unknown property|MissingPropertyException"),
+                                ("unknown task",r"Task .* not found|UnknownTaskException"),
+                                ("task creation",r"Could not create task"),
+                                ("script syntax",r"startup failed|Unexpected input|unexpected token"),
+                                ("dependency resolution",r"Could not resolve|Could not download|Could not GET"),
+                                ("task execution",r"Execution failed for task"),
+                                ("build configuration",r"A problem occurred configuring project|GradleException"),
+                                ("no-push guard",r"foreground-only branch requires|Foreground test requires|modNoPush requires"),
+                                ("Gradle provisioning",r"Could not install Gradle|Could not unzip|Failed to download")):
+                  if re.search(expr,line,re.I):add(categories,name)
+              m=re.search(r"(?:Caused by:\s*)?\b([A-Za-z_$][A-Za-z0-9_.$]*(?:Exception|Error))(?=[:\s])",line)
+              if m:add(exceptions,m.group(1))
+              m=re.search(r"(?:line[: ]+|@ line\s+)(\d+)(?:,\s*column\s+(\d+))?",line,re.I)
+              if m:add(locations,"line="+m.group(1)+( " column="+m.group(2) if m.group(2) else ""))
+              m=re.search(r"""(?:Could not find method|unknown property|Task with name) ["']?([A-Za-z0-9_.$:-]{1,100})""",line,re.I)
+              if m:add(categories,"unresolved identifier="+m.group(1))
+          print("Failure categories:",", ".join(categories) or "unclassified")
+          print("Exception classes:",", ".join(exceptions) or "none recognized")
+          print("Diagnostic locations:",", ".join(locations) or "none recognized")
           print("Recognized task records:",len(records))
           for line in records[-35:]:print(line)
           PY
-              exit 1
+              return 1
             fi
           }
           run_gradle "Java task graph" --dry-run "${java_tasks[@]}"
@@ -337,8 +345,57 @@ jobs:
           PY
           run_gradle "Java-only preflight" "${java_tasks[@]}"
           echo "Java-only preflight compiled; inspect actual task artifacts below"
+          # Only after plain preflight succeeds: a reporting-only task with no compile task mutation or dependencies.
+          cat >"$work/report.init.gradle" <<'GROOVY'
+          gradle.projectsEvaluated {
+              def lib = gradle.rootProject.findProject(':TMessagesProj')
+              def app = gradle.rootProject.findProject(':TMessagesProj_AppStandalone')
+              app.tasks.register('m33InspectJavaCompileArtifacts') {
+                  doLast {
+                      def captures = [[lib.tasks.getByName('compileReleaseJavaWithJavac'), 'library-javac.tsv'],
+                                      [app.tasks.getByName('compileAfatStandaloneJavaWithJavac'), 'app-javac.tsv']]
+                      captures.each { pair ->
+                          def t = pair[0]
+                          def out = new File(System.getenv('RUNNER_TEMP'), 'm33-private-build/' + pair[1])
+                          out.withWriter('UTF-8') { w ->
+                              w.writeLine('TASK\t' + t.path)
+                              w.writeLine('DEST\t' + t.destinationDirectory.get().asFile.absolutePath)
+                              t.classpath.files.each { f -> w.writeLine('CP\t' + f.absolutePath) }
+                          }
+                      }
+                  }
+              }
+          }
+          GROOVY
+          report_task=:TMessagesProj_AppStandalone:m33InspectJavaCompileArtifacts
+          if run_gradle "Report-only init dry-run" --init-script "$work/report.init.gradle" --dry-run "$report_task"; then
+            if python3 - "$work/gradle.log" <<'PY'
+          import re,sys
+          from pathlib import Path
+          ansi=re.compile(r"\x1b\[[0-9;]*m")
+          records=[]
+          for line in Path(sys.argv[1]).read_text(errors="replace").splitlines():
+              m=re.fullmatch(r"(?:> Task )?(:[A-Za-z0-9_.:-]+)\s+(SKIPPED|UP-TO-DATE|NO-SOURCE|FROM-CACHE|FAILED|EXECUTED)",ansi.sub("",line).strip())
+              if m:records.append(m.groups())
+          print("Report-only init dry-run actual tasks:",len(records))
+          for a,b in records[:30]:print(a,b)
+          if [a for a,b in records]!=[":TMessagesProj_AppStandalone:m33InspectJavaCompileArtifacts"]:
+              sys.exit("Report-only task graph is not isolated; refusing to run it")
+          PY
+            then
+              if run_gradle "Report-only artifact capture" --init-script "$work/report.init.gradle" "$report_task"; then
+                echo "Report-only artifact capture finished"
+              else
+                echo "Report-only artifact capture failed; enumerate compiled module evidence before stopping" >&2
+              fi
+            else
+              echo "Report-only task graph not isolated; enumerate compiled module evidence before stopping" >&2
+            fi
+          else
+            echo "Report-only init failed; enumerate compiled module evidence before stopping" >&2
+          fi
           python3 - <<'PY'
-          import json, os, re, sys, zipfile
+          import os, re, sys, zipfile
           from pathlib import Path
           WORKSPACE=Path.cwd().resolve()
           work=Path(os.environ["RUNNER_TEMP"])/"m33-private-build"
@@ -474,11 +531,15 @@ jobs:
           for p in class_files[:12]:print(" class",label(p),"constants_match",safe_const(p.read_bytes()))
           for p,n,match in discovered[:12]:print(" jar",label(p),"class_entries",n,"constants_match",match)
           captures=[]
-          for filename,expected in (("library-javac.json",":TMessagesProj:compileReleaseJavaWithJavac"),("app-javac.json",":TMessagesProj_AppStandalone:compileAfatStandaloneJavaWithJavac")):
+          for filename,expected in (("library-javac.tsv",":TMessagesProj:compileReleaseJavaWithJavac"),("app-javac.tsv",":TMessagesProj_AppStandalone:compileAfatStandaloneJavaWithJavac")):
               f=work/filename
-              if not f.is_file():sys.exit("Actual JavaCompile task capture missing: "+filename)
-              info=json.loads(f.read_text())
-              if info.get("task")!=expected:sys.exit("JavaCompile task identity mismatch")
+              if not f.is_file():sys.exit("Actual JavaCompile task capture missing after direct compilation: "+filename)
+              entries=[line.split("\t",1) for line in f.read_text().splitlines()]
+              if any(len(entry)!=2 or entry[0] not in {"TASK","DEST","CP"} for entry in entries):
+                  sys.exit("Malformed runner-only artifact capture")
+              tasks=[v for k,v in entries if k=="TASK"];destinations=[v for k,v in entries if k=="DEST"]
+              if tasks!=[expected] or len(destinations)!=1:sys.exit("JavaCompile task identity mismatch")
+              info={"task":expected,"destination":destinations[0],"classpath":[v for k,v in entries if k=="CP"]}
               captures.append(info)
               print(" Actual JavaCompile task",expected,"destination",label(Path(info["destination"])),"classpath_entries",len(info["classpath"]))
           library_dest=Path(captures[0]["destination"]).resolve()
