@@ -12329,4 +12329,11 @@
     <string name="SimBindLimitedText">Some features are limited until the SIM card with your number **%1$s** is confirmed in this phone.</string>
     <string name="TimelinePrecisionTip">Hold a handle to trim precisely</string>
     <string name="TimelineSecondsShort">%1$s s</string>
+    <string name="ModPerformanceTest">Performance Test</string>
+    <string name="ModPerformanceTestStart">Start test</string>
+    <string name="ModPerformanceTestStop">Stop test</string>
+    <string name="ModPerformanceTestInfo">Record numeric performance statistics for up to 2 minutes while this app is in the foreground. Switching away stops the test. No messages, account identifiers or network data are collected or sent. After testing, open this item again to view and copy the report.</string>
+    <string name="ModPerformanceTestRunning">The test is running. Keep using the app, or stop now. Open this item again to view the completed report.</string>
+    <string name="ModPerformanceTestReportInfo">Numeric report. CPU time is summed across cores; heap peaks are sampled, not total process memory. A p95 of -1 means no frames or over 256 ms. Deadline counts are available on Android 12 and newer. Copying is manual; nothing is sent automatically.</string>
+    <string name="ModPerformanceTestUnavailable">Unable to start the performance test.</string>
 </resources>

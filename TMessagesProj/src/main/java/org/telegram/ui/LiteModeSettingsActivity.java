@@ -31,6 +31,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -51,6 +52,7 @@ import org.telegram.messenger.Utilities;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.utils.Choreographer60FpsContent;
 import org.telegram.ui.ActionBar.ActionBar;
+import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BackDrawable;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
@@ -133,6 +135,10 @@ public class LiteModeSettingsActivity extends BaseFragment {
             }
             final Item item = items.get(position);
 
+            if (item.viewType == VIEW_TYPE_PERFORMANCE_TEST) {
+                showPerformanceTestDialog();
+                return;
+            }
             if (item.viewType == VIEW_TYPE_SWITCH || item.viewType == VIEW_TYPE_CHECKBOX) {
                 if (LiteMode.isPowerSaverApplied()) {
                     restrictBulletin = BulletinFactory.of(this).createSimpleBulletin(new BatteryDrawable(.1f, Color.WHITE, Theme.getColor(Theme.key_dialogSwipeRemove), 1.3f), LocaleController.getString(R.string.LiteBatteryRestricted)).show();
@@ -305,8 +311,44 @@ public class LiteModeSettingsActivity extends BaseFragment {
 
         items.add(Item.asSwitch(LocaleController.getString(R.string.ModBackgroundOptimization), SWITCH_TYPE_BACKGROUND_OPTIMIZATION));
         items.add(Item.asInfo(LocaleController.getString(R.string.ModBackgroundOptimizationInfo)));
+        if (Build.VERSION.SDK_INT >= 24 && getParentActivity() instanceof LaunchActivity) {
+            items.add(Item.asPerformanceTest(LocaleController.getString(R.string.ModPerformanceTest)));
+        }
 
         adapter.setItems(oldItems, items);
+    }
+
+    private void showPerformanceTestDialog() {
+        if (Build.VERSION.SDK_INT < 24 || !(getParentActivity() instanceof LaunchActivity)) {
+            return;
+        }
+        LaunchActivity activity = (LaunchActivity) getParentActivity();
+        AlertDialog.Builder builder = new AlertDialog.Builder(activity, getResourceProvider());
+        builder.setTitle(LocaleController.getString(R.string.ModPerformanceTest));
+        builder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
+        if (activity.isPerformanceTestRunning()) {
+            builder.setMessage(LocaleController.getString(R.string.ModPerformanceTestRunning));
+            builder.setPositiveButton(LocaleController.getString(R.string.ModPerformanceTestStop), (dialog, which) -> activity.stopPerformanceTest());
+        } else {
+            String report = activity.getPerformanceTestReport();
+            if (report != null) {
+                builder.setMessage(LocaleController.getString(R.string.ModPerformanceTestReportInfo) + "\n\n" + report);
+                builder.setPositiveButton(LocaleController.getString(R.string.Copy), (dialog, which) -> {
+                    AndroidUtilities.addToClipboard(report);
+                });
+                builder.setNeutralButton(LocaleController.getString(R.string.ModPerformanceTestStart), (dialog, which) -> startPerformanceTest(activity));
+            } else {
+                builder.setMessage(LocaleController.getString(R.string.ModPerformanceTestInfo));
+                builder.setPositiveButton(LocaleController.getString(R.string.ModPerformanceTestStart), (dialog, which) -> startPerformanceTest(activity));
+            }
+        }
+        showDialog(builder.create());
+    }
+
+    private void startPerformanceTest(LaunchActivity activity) {
+        if (!activity.startPerformanceTest()) {
+            Toast.makeText(activity, LocaleController.getString(R.string.ModPerformanceTestUnavailable), Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void updateInfo() {
@@ -361,6 +403,7 @@ public class LiteModeSettingsActivity extends BaseFragment {
     private static final int VIEW_TYPE_SWITCH = 3;
     private static final int VIEW_TYPE_CHECKBOX = 4;
     private static final int VIEW_TYPE_SWITCH2 = 5;
+    private static final int VIEW_TYPE_PERFORMANCE_TEST = 6;
 
     public static final int SWITCH_TYPE_SMOOTH_TRANSITIONS = 1;
     private static final int SWITCH_TYPE_BACKGROUND_OPTIMIZATION = 2;
@@ -398,6 +441,8 @@ public class LiteModeSettingsActivity extends BaseFragment {
                 view = new SwitchCell(context);
             } else if (viewType == VIEW_TYPE_SWITCH2) {
                 view = new TextCell(context, 23, false, true, null);
+            } else if (viewType == VIEW_TYPE_PERFORMANCE_TEST) {
+                view = new TextCell(context, 23, false);
             }
             return new RecyclerListView.Holder(view);
         }
@@ -431,6 +476,8 @@ public class LiteModeSettingsActivity extends BaseFragment {
                 final boolean divider = position + 1 < items.size() && items.get(position + 1).viewType != VIEW_TYPE_INFO;
                 SwitchCell switchCell = (SwitchCell) holder.itemView;
                 switchCell.set(item, divider);
+            } else if (viewType == VIEW_TYPE_PERFORMANCE_TEST) {
+                ((TextCell) holder.itemView).setText(item.text, false);
             } else if (viewType == VIEW_TYPE_SWITCH2) {
                 TextCell textCell = (TextCell) holder.itemView;
                 if (item.type == SWITCH_TYPE_SMOOTH_TRANSITIONS) {
@@ -458,7 +505,8 @@ public class LiteModeSettingsActivity extends BaseFragment {
 
         @Override
         public boolean isEnabled(RecyclerView.ViewHolder holder) {
-            return holder.getItemViewType() == VIEW_TYPE_CHECKBOX || holder.getItemViewType() == VIEW_TYPE_SWITCH || holder.getItemViewType() == VIEW_TYPE_SWITCH2;
+            return holder.getItemViewType() == VIEW_TYPE_CHECKBOX || holder.getItemViewType() == VIEW_TYPE_SWITCH
+                    || holder.getItemViewType() == VIEW_TYPE_SWITCH2 || holder.getItemViewType() == VIEW_TYPE_PERFORMANCE_TEST;
         }
     }
 
@@ -1079,6 +1127,10 @@ public class LiteModeSettingsActivity extends BaseFragment {
             return new Item(VIEW_TYPE_SWITCH2, text, 0, 0, type);
         }
 
+        public static Item asPerformanceTest(CharSequence text) {
+            return new Item(VIEW_TYPE_PERFORMANCE_TEST, text, 0, 0, 0);
+        }
+
         public int getFlagsCount() {
             return Integer.bitCount(flags);
         }
@@ -1110,7 +1162,7 @@ public class LiteModeSettingsActivity extends BaseFragment {
                     return false;
                 }
             }
-            if (viewType == VIEW_TYPE_HEADER || viewType == VIEW_TYPE_INFO || viewType == VIEW_TYPE_SWITCH || viewType == VIEW_TYPE_CHECKBOX || viewType == VIEW_TYPE_SWITCH2) {
+            if (viewType == VIEW_TYPE_HEADER || viewType == VIEW_TYPE_INFO || viewType == VIEW_TYPE_SWITCH || viewType == VIEW_TYPE_CHECKBOX || viewType == VIEW_TYPE_SWITCH2 || viewType == VIEW_TYPE_PERFORMANCE_TEST) {
                 if (!TextUtils.equals(item.text, text)) {
                     return false;
                 }
