@@ -1,0 +1,316 @@
+# Pinned to the exact reviewed phase6 code commit (not the workflow commit).
+# Compile-only verification of reviewed M33 phase6 with private isolation flag ON.
+# Uses only synthetic noncredential Firebase config and upstream dummy signing/API.
+# NEVER install, distribute, or upload this APK.
+name: Telegram 13.5.0 M33 phase6 private isolation ARM64 smoke
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['mod/perf-m33-phase6']
+    paths: ['.github/workflows/ci-arm64-phase6-smoke.yml']
+
+env:
+  TELEGRAM_REPOSITORY: temadark991-cyber/Telegram-Android
+  TELEGRAM_COMMIT: 5dfb8c65afd3f0ca104b2f7afefb97ec5cec391f
+  M33_FINAL_PACKAGE: dev.temadark.m33messenger.web
+
+permissions:
+  contents: read
+
+concurrency:
+  group: telegram-13-5-m33-phase6-arm64-smoke
+  cancel-in-progress: false
+
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - name: Runner resources before checkout
+        shell: bash
+        run: |
+          df -h "${GITHUB_WORKSPACE}"
+          free -h
+
+      # Official actions, full commit SHA pins verified against their own repositories.
+      - name: Checkout pinned compile source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: ${{ env.TELEGRAM_REPOSITORY }}
+          ref: ${{ env.TELEGRAM_COMMIT }}
+          path: upstream
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Fetch pinned native submodules
+        working-directory: upstream
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$TELEGRAM_COMMIT"
+          git submodule update --init --recursive --depth=1 --jobs=2
+          git submodule status --recursive
+          df -h "${GITHUB_WORKSPACE}"
+          du -sh .
+
+      - name: Set up Java 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+          overwrite-settings: false
+
+      - name: Install exact Android toolchain
+        shell: bash
+        run: |
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK missing on runner}}"
+          sdkmanager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager" ]]; then
+            sdkmanager="$(command -v sdkmanager)"
+          fi
+          # Keep the sdkmanager exit code; yes may otherwise fail with SIGPIPE.
+          (set +o pipefail; yes | "$sdkmanager" --sdk_root="$sdk_root" --licenses)
+          "$sdkmanager" --sdk_root="$sdk_root" --install \
+            "platform-tools" "platforms;android-36" "build-tools;36.0.0" \
+            "ndk;27.2.12479018" "cmake;3.22.1"
+          java -version
+          df -h "${GITHUB_WORKSPACE}"
+
+      - name: Guard reviewed source and use private isolation ARM64 fixture (checkout only)
+        working-directory: upstream
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+
+          guards = {
+              "TMessagesProj/build.gradle": "70cd32eb9923cc4eb43c58466d08aa9ba75c8b38",
+              "TMessagesProj_AppStandalone/build.gradle": "8f7045bf1a23c42b9ea66df8076651d49a7bc290",
+              "TMessagesProj/src/main/AndroidManifest.xml": "c71a4cb2d15d4b7b32e5f4fddbcad6a66a372d30",
+              "TMessagesProj/src/main/res/xml/private_mod_data_extraction_rules.xml": "4d7b9f07accbc7d12687c22de67c4782c89c5862",
+              "TMessagesProj/google-services.json": "640e841b2d2e2a72fe79193ea0130161fb291b2a",
+              "TMessagesProj_AppStandalone/google-services.json": "640e841b2d2e2a72fe79193ea0130161fb291b2a",
+          }
+          for name, blob in guards.items():
+              if subprocess.check_output(["git", "hash-object", name], text=True).strip() != blob:
+                  raise SystemExit("Reviewed preimage changed: " + name)
+          lib = Path("TMessagesProj/build.gradle")
+          app = Path("TMessagesProj_AppStandalone/build.gradle")
+          lib_text = lib.read_text()
+          app_text = app.read_text()
+          assert "PRIVATE_MOD" in lib_text and "modPrivate" in lib_text
+          anchor = "    defaultConfig {\n        minSdk 23"
+          assert lib_text.count(anchor) == 1
+          lib.write_text(lib_text.replace(anchor, '    defaultConfig {\n        ndk { abiFilters "arm64-v8a" }\n        minSdk 23'))
+          anchor = '                abiFilters "armeabi-v7a", "arm64-v8a", "x86", "x86_64"'
+          assert app_text.count(anchor) == 1
+          app.write_text(app_text.replace(anchor, '                abiFilters "arm64-v8a"'))
+          # Entirely synthetic, nonfunctional Firebase fixture for the Gradle
+          # plugin's package-name check. No real Firebase/Google credentials.
+          package = os.environ["M33_FINAL_PACKAGE"]
+          assert package == "dev.temadark.m33messenger.web"
+          def client(name, index):
+              return {
+                  "client_info": {
+                      "mobilesdk_app_id": f"1:100000000001:android:{index:024d}",
+                      "android_client_info": {"package_name": name},
+                  },
+                  "oauth_client": [],
+                  "api_key": [{"current_key": "NOT_A_REAL_API_KEY_COMPILE_ONLY"}],
+                  "services": {"appinvite_service": {"other_platform_oauth_client": []}},
+              }
+          fixture = {
+              "project_info": {
+                  "project_number": "100000000001",
+                  "project_id": "m33-compile-fixture",
+                  "storage_bucket": "m33-compile-fixture.invalid",
+              },
+              "client": [client(package, 1), client("org.telegram.messenger", 2)],
+              "configuration_version": "1",
+          }
+          for p in (Path("TMessagesProj/google-services.json"), Path("TMessagesProj_AppStandalone/google-services.json")):
+              p.write_text(json.dumps(fixture, indent=2) + "\n")
+          print("Guarded ARM64 filter and synthetic package fixture prepared; never install this APK")
+          PY
+          git diff --check
+          git diff --stat -- TMessagesProj/build.gradle TMessagesProj_AppStandalone/build.gradle TMessagesProj/google-services.json TMessagesProj_AppStandalone/google-services.json
+
+      - name: Compile-only ARM64 with private isolation ON (dummy credentials)
+        working-directory: upstream
+        shell: bash
+        run: |
+          # Uses the Gradle wrapper pinned by upstream (9.9.2).
+          ./gradlew --no-daemon --no-parallel --max-workers=2 --console=plain --stacktrace \
+            -PmodPrivate=true -PAPP_PACKAGE=dev.temadark.m33messenger \
+            :TMessagesProj_AppStandalone:assembleAfatDebug
+
+      - name: Verify compile-only packaged private isolation and ARM64
+        working-directory: upstream
+        shell: bash
+        run: |
+          set +x
+          umask 077
+          work="$RUNNER_TEMP/m33-phase6-smoke"
+          mkdir -p "$work"
+          trap 'rm -rf -- "$work"' EXIT
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK missing}}"
+          analyzer="$sdk_root/cmdline-tools/latest/bin/apkanalyzer"
+          if [[ ! -x "$analyzer" ]]; then
+            analyzer="$(command -v apkanalyzer)"
+          fi
+          python3 - <<'PY'
+          import os
+          import re
+          import sys
+          import zipfile
+          from pathlib import Path
+
+          expected = {"arm64-v8a"}
+          abis = set()
+          for cache in Path("TMessagesProj/.cxx").rglob("CMakeCache.txt"):
+              abis.update(re.findall(r"^ANDROID_ABI:[^=]+=(.+)$", cache.read_text(), re.M))
+          if abis != expected:
+              sys.exit("Unexpected/missing CMake ABI")
+          apks = list(Path("TMessagesProj_AppStandalone/build/outputs/apk/afat/debug").rglob("*.apk"))
+          if len(apks) != 1:
+              sys.exit("Expected exactly one compile-only APK")
+          with zipfile.ZipFile(apks[0]) as z:
+              libs = {n for n in z.namelist() if re.fullmatch(r"lib/[^/]+/[^/]+\.so", n)}
+              required = {"lib/arm64-v8a/libtmessages.49.so", "lib/arm64-v8a/libtwidget.so"}
+              if {n.split("/")[1] for n in libs} != expected or not required.issubset(libs):
+                  sys.exit("Unexpected or incomplete native libraries")
+          work = Path(os.environ["RUNNER_TEMP"]) / "m33-phase6-smoke"
+          import shutil
+          shutil.copyfile(apks[0], work / "compile-only.apk")
+          PY
+          test "$("$analyzer" manifest application-id "$work/compile-only.apk" 2>/dev/null)" = "$M33_FINAL_PACKAGE"
+          test "$("$analyzer" manifest debuggable "$work/compile-only.apk" 2>/dev/null)" = "true"
+          "$analyzer" manifest print "$work/compile-only.apk" >"$work/manifest.xml" 2>/dev/null
+          # AAPT2 36 gives the typed application attribute and exact resource
+          # table entry, whereas apkanalyzer can render it as @ref/0x....
+          "$sdk_root/build-tools/36.0.0/aapt2" dump xmltree "$work/compile-only.apk" --file AndroidManifest.xml >"$work/manifest-tree.txt" 2>/dev/null
+          "$sdk_root/build-tools/36.0.0/aapt2" dump resources "$work/compile-only.apk" >"$work/resources.txt" 2>/dev/null
+          python3 - <<'PY'
+          import os
+          import sys
+          import xml.etree.ElementTree as ET
+          import re
+          from pathlib import Path
+          ns = "{http://schemas.android.com/apk/res/android}"
+          work = Path(os.environ["RUNNER_TEMP"]) / "m33-phase6-smoke"
+          manifest = ET.parse(work / "manifest.xml").getroot()
+          app = manifest.find("application")
+          if manifest.get("package") != os.environ["M33_FINAL_PACKAGE"] or app is None:
+              sys.exit("Wrong final package")
+          if any(app.get(ns+x) != "false" for x in ("allowBackup", "restoreAnyVersion", "fullBackupContent")):
+              sys.exit("Private isolation not enabled in packaged manifest")
+          # Read the actual binary manifest reference via pinned AAPT2's xmltree.
+          lines = (work / "manifest-tree.txt").read_text().splitlines()
+          applications = [(i, len(line) - len(line.lstrip()))
+                          for i, line in enumerate(lines)
+                          if re.match(r"^[ \t]*E: application(?:[ \t]|$)", line)]
+          if len(applications) != 1:
+              sys.exit("Expected exactly one binary manifest application element")
+          start, indent = applications[0]
+          attrs = []
+          for line in lines[start + 1:]:
+              if len(line) - len(line.lstrip()) <= indent or line.lstrip().startswith("E: "):
+                  break
+              if re.match(r"^[ \t]*A: (?:http://schemas.android.com/apk/res/android:|android:)dataExtractionRules\(", line):
+                  attrs.append(line)
+          if len(attrs) != 1:
+              sys.exit("Binary application extraction-rules attribute absent or ambiguous")
+          typed = re.fullmatch(
+              r"[ \t]*A: (?:http://schemas.android.com/apk/res/android:|android:)dataExtractionRules"
+              r"\(0x[0-9a-fA-F]{8}\)=@0x([0-9a-fA-F]{8})(?:[ \t]+.*)?",
+              attrs[0],
+          )
+          if not typed:
+              sys.exit("Binary extraction-rules attribute is not a typed resource reference")
+          resource_id = int(typed.group(1), 16)
+
+          # Cross-check the XML rendering against the actual resource ID. Latest
+          # apkanalyzer renders a reference as @ref/0x7f..., not @0x7f....
+          expected_name = "xml/private_mod_data_extraction_rules"
+          qualified_name = os.environ["M33_FINAL_PACKAGE"] + ":" + expected_name
+          rules_ref = app.get(ns+"dataExtractionRules", "")
+          if rules_ref not in {"@" + expected_name, "@" + qualified_name}:
+              rendered = re.fullmatch(r"@(?:ref/)?(?:0x([0-9a-fA-F]{8})|([0-9]{1,10})|([0-9a-fA-F]{8}))", rules_ref)
+              if not rendered:
+                  sys.exit("Unrecognized apkanalyzer extraction-rules reference format")
+              rendered_id = int(rendered.group(1), 16) if rendered.group(1) else (int(rendered.group(2), 10) if rendered.group(2) else int(rendered.group(3), 16))
+              if rendered_id != resource_id:
+                  sys.exit("XML and binary extraction-rules references disagree")
+
+          # Resolve the exact referenced ID to its named resource and actual
+          # XML file path (including a possibly renamed packaged file path).
+          table = (work / "resources.txt").read_text()
+          records = list(re.finditer(r"^[ \t]*resource[ \t]+0x([0-9a-fA-F]{8})[ \t]+(\S+)[^\r\n]*$", table, re.M))
+          matches = [i for i, record in enumerate(records) if int(record.group(1), 16) == resource_id]
+          if len(matches) != 1:
+              sys.exit(f"Referenced extraction-rules ID 0x{resource_id:08x} absent or ambiguous in resource table")
+          index = matches[0]
+          record = records[index]
+          if record.group(2) not in {expected_name, qualified_name}:
+              sys.exit(f"Referenced extraction-rules ID 0x{resource_id:08x} does not name the reviewed XML")
+          end = records[index + 1].start() if index + 1 < len(records) else len(table)
+          section = table[record.end():end]
+          # Only the single default XML value is expected (no config variants,
+          # aliases, or arbitrary other values that could weaken backup rules).
+          value_lines = [line.strip() for line in section.splitlines() if re.match(r"^[ \t]*\(", line)]
+          if len(value_lines) != 1:
+              sys.exit("Unexpected extraction-rules resource configuration variants")
+          file_match = re.fullmatch(r"\(\)[ \t]+\(file\)[ \t]+(res/[A-Za-z0-9_./-]+\.xml)[ \t]+type=XML", value_lines[0])
+          if not file_match or ".." in file_match.group(1).split("/"):
+              sys.exit("Extraction-rules resource does not resolve to one safe packaged XML file")
+          rules_path = file_match.group(1)
+          (work / "rules-path.txt").write_text(rules_path)
+          print(f"Verified binary extraction-rules reference 0x{resource_id:08x} -> {expected_name} -> {rules_path}")
+          if app.get(ns+"debuggable", "false") != "true":
+              sys.exit("Expected compile-only debug variant")
+          for tag, suffix in (("service", "AuthenticatorService"), ("service", "ContactsSyncAdapterService"),
+                              ("activity-alias", "CallsActivity")):
+              found = [n for n in app.findall(tag) if n.get(ns+"name", "").rsplit(".", 1)[-1] == suffix]
+              if len(found) != 1 or any(found[0].get(ns+x) != "false" for x in ("enabled", "exported")):
+                  sys.exit("Private Android system contact component not disabled/unexported: " + suffix)
+          mimes = {n.get(ns+"mimeType") for n in manifest.iter("data")}
+          if ("vnd.android.cursor.item/vnd.org.telegram.messenger.android.profile" in mimes
+                  or "vnd.android.cursor.item/vnd.dev.temadark.m33messenger.android.disabled.profile" not in mimes):
+              sys.exit("Wrong Android contact profile intent MIME")
+          print("Compile-only debug manifest private package, backup/extraction rules and Android contacts verified")
+          PY
+          # Decode the precise XML file resolved from the binary manifest's
+          # actual resource reference, never a hard-coded unrelated XML path.
+          rules_path="$(cat "$work/rules-path.txt")"
+          "$analyzer" resources xml --file "/$rules_path" "$work/compile-only.apk" >"$work/rules.xml" 2>/dev/null
+          python3 - <<'PY'
+          import os, sys
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          p = Path(os.environ["RUNNER_TEMP"]) / "m33-phase6-smoke/rules.xml"
+          rule = ET.parse(p).getroot()
+          domains = {"root", "file", "database", "sharedpref", "external", "device_root",
+                     "device_file", "device_database", "device_sharedpref"}
+          if rule.tag != "data-extraction-rules" or [node.tag for node in rule] != ["cloud-backup", "device-transfer"]:
+              sys.exit("Packaged extraction rules root/sections are invalid")
+          for section in ("cloud-backup", "device-transfer"):
+              node = rule.find(section)
+              children = list(node)
+              if (len(children) != len(domains)
+                      or any(e.tag != "exclude" or e.get("path") != "./" for e in children)
+                      or {e.get("domain") for e in children} != domains):
+                  sys.exit("Packaged extraction rules do not exactly exclude every domain")
+          print("Packaged extraction-rules content verified")
+          PY
+          sha256sum "$work/compile-only.apk" | awk '{print "Compile-only APK SHA-256: " $1}'
+          echo "Private-on ARM64 compilation and packaged isolation verified. No APK uploaded or installed."
+
+      - name: Runner resources after build
+        if: always()
+        shell: bash
+        run: |
+          df -h "${GITHUB_WORKSPACE}"
+          du -sh "${GITHUB_WORKSPACE}/upstream" "$HOME/.gradle" 2>/dev/null || true
