@@ -284,14 +284,155 @@ jobs:
               exit 1
             fi
           }
+          verify_library_build_config() {
+            # AGP 9.5.2 JavaCompile.kt:75 and BundleLibraryClasses.kt:206-238 publish these exact Release artifacts.
+            # Official gradle-9.5.2-sources.jar SHA256:
+            # 9e4ef0e77719f3c6662dada9dffe5170887085a9d39e237eff370dd09cd8efa6.
+            # Verify actual compiled constants, not source-file counts. Never print bytecode, strings, or values.
+            python3 - <<'PY'
+          import os, re, struct, sys, zipfile
+          from pathlib import Path
+
+          base = Path("TMessagesProj/build/intermediates")
+          rel = "org/telegram/messenger/BuildConfig.class"
+          javac_root = base / "javac/release/compileReleaseJavaWithJavac/classes"
+          expected_class = javac_root / rel
+          jar_root = base / "compile_library_classes_jar/release/bundleLibCompileToJarRelease"
+          expected_jar = jar_root / "classes.jar"
+          # Count only this fully qualified class in the precise Release producer's artifacts.
+          class_candidates = [p for p in javac_root.rglob("BuildConfig.class") if p.relative_to(javac_root).as_posix() == rel]
+          jar_candidates = sorted(p for p in jar_root.glob("*.jar") if p.is_file())
+          print(f"Release BuildConfig artifacts: class_count={len(class_candidates)}, class_expected={expected_class.is_file()}, jar_count={len(jar_candidates)}, jar_expected={expected_jar.is_file()}")
+          for p in (class_candidates + jar_candidates)[:6]:
+              print("  release artifact path: " + str(p.relative_to(base)))
+          if class_candidates != [expected_class] or jar_candidates != [expected_jar]:
+              sys.exit("Missing or ambiguous precise Release BuildConfig class/compile jar")
+
+          class ParseError(Exception):
+              pass
+
+          class Reader:
+              def __init__(self, data):
+                  self.data = memoryview(data)
+                  self.pos = 0
+              def take(self, n):
+                  if n < 0 or self.pos + n > len(self.data):
+                      raise ParseError()
+                  v = self.data[self.pos:self.pos+n]
+                  self.pos += n
+                  return v
+              def u1(self): return int.from_bytes(self.take(1), "big")
+              def u2(self): return int.from_bytes(self.take(2), "big")
+              def u4(self): return int.from_bytes(self.take(4), "big")
+
+          def constants(data):
+              r = Reader(data)
+              if r.u4() != 0xcafebabe:
+                  raise ParseError()
+              r.u2(); major = r.u2()
+              if not 52 <= major <= 66:
+                  raise ParseError()
+              count = r.u2()
+              pool = [None] * count
+              i = 1
+              while i < count:
+                  tag = r.u1()
+                  if tag == 1:
+                      value = bytes(r.take(r.u2())).decode("utf-8", "replace")
+                  elif tag == 3:
+                      value = int.from_bytes(r.take(4), "big", signed=True)
+                  elif tag == 4:
+                      value = bytes(r.take(4))
+                  elif tag in (5, 6):
+                      value = bytes(r.take(8))
+                      pool[i] = (tag, value)
+                      i += 2
+                      continue
+                  elif tag in (7, 8, 16, 19, 20):
+                      value = r.u2()
+                  elif tag in (9, 10, 11, 12, 17, 18):
+                      value = (r.u2(), r.u2())
+                  elif tag == 15:
+                      value = (r.u1(), r.u2())
+                  else:
+                      raise ParseError()
+                  pool[i] = (tag, value)
+                  i += 1
+              def entry(index, tag):
+                  if not 0 < index < len(pool) or not pool[index] or pool[index][0] != tag:
+                      raise ParseError()
+                  return pool[index][1]
+              def utf(index): return entry(index, 1)
+              r.u2()
+              if utf(entry(r.u2(), 7)) != "org/telegram/messenger/BuildConfig":
+                  raise ParseError()
+              if utf(entry(r.u2(), 7)) != "java/lang/Object":
+                  raise ParseError()
+              r.take(r.u2() * 2)
+              values = {}
+              seen = set()
+              for _ in range(r.u2()):
+                  flags, name, desc = r.u2(), utf(r.u2()), utf(r.u2())
+                  if name in seen:
+                      raise ParseError()
+                  seen.add(name)
+                  const = None
+                  for _ in range(r.u2()):
+                      att, length = utf(r.u2()), r.u4()
+                      if att == "ConstantValue":
+                          if length != 2 or const is not None:
+                              raise ParseError()
+                          const = r.u2()
+                      else:
+                          r.take(length)
+                  if name not in required:
+                      continue
+                  if flags & 0x19 != 0x19 or const is None:
+                      raise ParseError()
+                  expected_desc, _ = required[name]
+                  if desc != expected_desc:
+                      raise ParseError()
+                  value = utf(entry(const, 8)) if desc == "Ljava/lang/String;" else entry(const, 3)
+                  values[name] = (desc, value)
+              if values != required:
+                  raise ParseError()
+              return values
+
+          try:
+              api_id = os.environ["M33_TELEGRAM_API_ID"]
+              api_hash = os.environ["M33_TELEGRAM_API_HASH"]
+              if not re.fullmatch(r"[1-9][0-9]{0,9}", api_id) or not 1 <= int(api_id) <= 2147483647 or not re.fullmatch(r"[a-fA-F0-9]{32}", api_hash):
+                  raise ParseError()
+              required = {
+                  "PRIVATE_MOD": ("Z", 1), "MOD_NO_PUSH": ("Z", 1),
+                  "DEBUG_VERSION": ("Z", 0), "DEBUG_PRIVATE_VERSION": ("Z", 0),
+                  "BUILD_TYPE": ("Ljava/lang/String;", "release"),
+                  "LIBRARY_PACKAGE_NAME": ("Ljava/lang/String;", "org.telegram.messenger"),
+                  "M33_API_ID": ("I", int(api_id)), "M33_API_HASH": ("Ljava/lang/String;", api_hash),
+              }
+              javac_values = constants(expected_class.read_bytes())
+              with zipfile.ZipFile(expected_jar) as jar:
+                  if jar.namelist().count(rel) != 1:
+                      raise ParseError()
+                  jar_values = constants(jar.read(rel))
+              if javac_values != jar_values:
+                  raise ParseError()
+          except Exception:
+              sys.exit("Release BuildConfig bytecode constants invalid or do not match foreground/API inputs (values withheld)")
+          print("Release BuildConfig class and app-consumed compile jar flags/API values verified (values withheld)")
+          PY
+          }
           java_tasks=(:TMessagesProj:compileReleaseJavaWithJavac :TMessagesProj_AppStandalone:compileAfatStandaloneJavaWithJavac)
           # Standalone R8 release task graph has not yet been executed. Prove
           # the task names and only run Java preflight if no native graph entry.
           run_gradle "Java task graph" --dry-run "${java_tasks[@]}"
+          grep -Eq '^:TMessagesProj:generateReleaseBuildConfig SKIPPED$' "$work/gradle.log"
+          grep -Eq '^:TMessagesProj:bundleLibCompileToJarRelease SKIPPED$' "$work/gradle.log"
           if grep -Eq '^:[A-Za-z0-9_:.-]+(buildCMake|configureCMake|externalNativeBuild|buildNdkBuild|configureNdkBuild|generateJsonModel)' "$work/gradle.log"; then
             echo "Java task graph includes native setup/build; skipping separate preflight."
           elif grep -Eq '^:TMessagesProj:compileReleaseJavaWithJavac SKIPPED$' "$work/gradle.log" && grep -Eq '^:TMessagesProj_AppStandalone:compileAfatStandaloneJavaWithJavac SKIPPED$' "$work/gradle.log"; then
             run_gradle "Java preflight" "${java_tasks[@]}"
+            verify_library_build_config
             echo "Java preflight passed"
           else
             echo "Expected Java graph not confirmed; refusing unverified task graph" >&2
@@ -308,6 +449,7 @@ jobs:
           fi
           echo "Google Services task graph verified: standalone=1, library=0"
           run_gradle "Standalone ARM64 assembly" :TMessagesProj_AppStandalone:assembleAfatStandalone
+          verify_library_build_config
           # Check actual AGP-generated source/Google resources, not just input JSON.
           python3 - <<'PY'
           import os, re, sys
@@ -359,16 +501,7 @@ jobs:
                       sys.exit("Unexpected Google-generated output in Android library")
               elif not id_matches or not matching or wrong:
                   sys.exit("Generated standalone Google resources do not exactly match the reviewed synthetic fixture")
-          configs = [p.read_text() for p in (Path("TMessagesProj/build/generated")).rglob("BuildConfig.java") if "package org.telegram.messenger;" in p.read_text()]
-          if len(configs) != 1:
-              sys.exit("Expected exactly one generated library BuildConfig")
-          cfg = configs[0]
-          for flag in ("PRIVATE_MOD", "MOD_NO_PUSH"):
-              if not re.search(r"\b" + flag + r"\s*=\s*true\s*;", cfg):
-                  sys.exit("Required foreground/private BuildConfig flag absent")
-          if not re.search(r"\bM33_API_ID\s*=\s*" + re.escape(os.environ["M33_TELEGRAM_API_ID"]) + r"\s*;", cfg) or not re.search(r'\bM33_API_HASH\s*=\s*"' + re.escape(os.environ["M33_TELEGRAM_API_HASH"]) + r'"\s*;', cfg):
-              sys.exit("Generated Telegram API fields do not match provided inputs")
-          print("Generated foreground flags, Telegram API fields and synthetic Google resources verified (no values printed)")
+          print("Generated synthetic Google resources verified (no values printed)")
           PY
           rm -f "$work/gradle.log"
           echo "Standalone compilation finished; package not yet trusted or signed."
