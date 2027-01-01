@@ -1,0 +1,481 @@
+# Public synthetic credential-free dry-run only. No native build, no APK, no upload.
+name: M33 synthetic prebuilt unminified standalone D8 graph proof only
+'on':
+  workflow_dispatch: {}
+  push:
+    branches:
+    - mod/perf-m33-phase5-foreground-d8-graph-proof
+    paths:
+    - .github/workflows/ci-phase5-d8-graph-proof.yml
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: m33-foreground-d8-graph-proof
+  cancel-in-progress: false
+env:
+  REVIEWED_SOURCE_REPO: temadark991-cyber/Telegram-Android
+  REVIEWED_SOURCE_SHA: 01ce93eda1373ac395c03c1887d30bec186b8166
+  M33_BASE_PACKAGE: dev.temadark.m33messenger
+  M33_FINAL_PACKAGE: dev.temadark.m33messenger.web
+jobs:
+  graph:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+    - name: Require exact public synthetic proof repository and branch
+      shell: bash
+      env:
+        EVENT_PRIVATE: ${{ github.event.repository.private }}
+      run: |
+        set -euo pipefail
+        test "$GITHUB_REPOSITORY" = 'temadark991-cyber/Telegram-Android'
+        test "$GITHUB_REF" = 'refs/heads/mod/perf-m33-phase5-foreground-d8-graph-proof'
+        test "$EVENT_PRIVATE" = false
+        case "$GITHUB_EVENT_NAME" in push|workflow_dispatch) ;; *) exit 1;; esac
+        echo 'Public synthetic proof only: no user secrets or APK artifact'
+    - name: Checkout only reviewed public application source
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      with:
+        repository: ${{ env.REVIEWED_SOURCE_REPO }}
+        ref: ${{ env.REVIEWED_SOURCE_SHA }}
+        path: source
+        fetch-depth: '1'
+        persist-credentials: 'false'
+    - name: Verify source and fetch pinned submodules
+      working-directory: source
+      shell: bash
+      run: |
+        test "$(git rev-parse HEAD)" = "$REVIEWED_SOURCE_SHA"
+        test -z "$(git status --porcelain --untracked-files=no)"
+        git submodule update --init --recursive --depth=1 --jobs=2
+        git submodule status --recursive
+        df -h "$GITHUB_WORKSPACE"
+    - name: Java 17
+      uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+      with:
+        distribution: temurin
+        java-version: '17'
+        overwrite-settings: 'false'
+    - name: Exact Android toolchain
+      shell: bash
+      run: |
+        sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK missing}}"
+        sdkmanager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+        if [[ ! -x "$sdkmanager" ]]; then
+          sdkmanager="$(command -v sdkmanager)"
+        fi
+        (set +o pipefail; yes | "$sdkmanager" --sdk_root="$sdk_root" --licenses)
+        "$sdkmanager" --sdk_root="$sdk_root" --install \
+          "platform-tools" "platforms;android-36" "build-tools;36.0.0" \
+          "ndk;27.2.12479018" "cmake;3.22.1"
+        java -version
+        df -h "$GITHUB_WORKSPACE"
+    - name: Exact private packaging patch using nonfunctional fixture only
+      working-directory: source
+      shell: bash
+      env:
+        M33_TELEGRAM_API_ID: '2147483647'
+        M33_TELEGRAM_API_HASH: '00000000000000000000000000000000'
+        M33_MAPS_API_KEY: ''
+      run: |
+        set +x
+        umask 077
+        # Never display a secret-bearing file, raw diff, or subprocess error.
+        python3 - <<'PY'
+        import json, os, re, subprocess, sys
+        from pathlib import Path
+        import xml.etree.ElementTree as ET
+
+        def die(msg):
+            sys.exit(msg)
+
+        # Exact reviewed foreground source blobs, including all no-push gates and the fixture.
+        guards = {
+            "gradle.properties": "45d980023d687eddf933c7b23ec97e09fc3bda35",
+            "TMessagesProj/build.gradle": "a7b49815c866a67b6f58f55457fd4d0d71e2cf65",
+            "TMessagesProj_AppStandalone/build.gradle": "41896b10b8444c2a379dc46533acda76e390fdf7",
+            "TMessagesProj/src/main/java/org/telegram/messenger/ApplicationLoader.java": "b6edb47ccd3e38f81544e25d416cae018e66e7e2",
+            "TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java": "63dfbc12959b12fd6c96388bad2a2dff30ce1ef1",
+            "TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java": "7eefe8ee14dff9e033b7262962fdf4dce7cda686",
+            "TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java": "de5d805cbdf66ba7daca913869e527f8aa997afe",
+            "TMessagesProj/src/main/java/org/telegram/ui/PassportActivity.java": "e4ef527e3fefab8f76a991f22f550eafa53fcacf",
+            "TMessagesProj/src/main/java/org/telegram/messenger/simbinding/SimBindActivity.java": "2cb0d8df23a11a953aae6bac5ccb15092c37865d",
+            "TMessagesProj/config/release/AndroidManifest_standalone.xml": "53e0fa790c74e8f13cb7e20ccc5f3e30f0a6c8c7",
+            "TMessagesProj/src/main/AndroidManifest.xml": "c71a4cb2d15d4b7b32e5f4fddbcad6a66a372d30",
+            "TMessagesProj/src/main/res/xml/private_mod_data_extraction_rules.xml": "4d7b9f07accbc7d12687c22de67c4782c89c5862",
+            "TMessagesProj/google-services.json": "640e841b2d2e2a72fe79193ea0130161fb291b2a",
+            "TMessagesProj_AppStandalone/google-services.json": "640e841b2d2e2a72fe79193ea0130161fb291b2a",
+            "TMessagesProj/config/mod-no-push/google-services.fixture.json": "d2bbf67d44510fe7e9b54d222383e9af5bdb20b2",
+            "TMessagesProj/src/main/java/org/telegram/messenger/FirebasePhoneNumberVerificationHelper.java": "6bebe90bbdbf5181d9df82708edf4361ef3a2c23",
+            "TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java": "9ab280e66ae5662bbbc4d658ebc3461b4ae317df",
+            "TMessagesProj/src/main/java/org/telegram/messenger/PushListenerController.java": "56d4e3e3d2817d9eb497b920231db3d2013ab272",
+            "TMessagesProj/src/main/java/org/telegram/messenger/SharedConfig.java": "c70066d013fdcf652258e1f15230c70e6faa9013",
+            "TMessagesProj/src/main/java/org/telegram/messenger/UserConfig.java": "8e9776f5081d96a3944f38ff7a594f80e4a5bf1d",
+            "TMessagesProj/src/main/java/org/telegram/tgnet/ConnectionsManager.java": "48934027dc5dc436bd45e8408991c74caa70f2d3",
+        }
+        for name, blob in guards.items():
+            try:
+                got = subprocess.check_output(["git", "hash-object", name], text=True, stderr=subprocess.DEVNULL).strip()
+            except Exception:
+                die("Missing guarded source file: " + name)
+            if got != blob:
+                die("Reviewed source changed; re-audit guard: " + name)
+
+        if Path("TMessagesProj/src/main/java/org/telegram/messenger/GcmPushListenerService.java").exists():
+            die("Removed GCM listener source unexpectedly present")
+
+        api_id = os.environ.get("M33_TELEGRAM_API_ID", "")
+        api_hash = os.environ.get("M33_TELEGRAM_API_HASH", "")
+        maps_key = os.environ.get("M33_MAPS_API_KEY", "")
+        package = os.environ["M33_FINAL_PACKAGE"]
+        if not re.fullmatch(r"[1-9][0-9]{0,9}", api_id) or int(api_id) > 2147483647:
+            die("M33_TELEGRAM_API_ID missing or invalid (positive integer)")
+        if not re.fullmatch(r"[a-fA-F0-9]{32}", api_hash):
+            die("M33_TELEGRAM_API_HASH missing or invalid")
+        if maps_key and not re.fullmatch(r"AIza[A-Za-z0-9_-]{35}", maps_key):
+            die("Optional M33_MAPS_API_KEY invalid")
+        fixture = Path("TMessagesProj/config/mod-no-push/google-services.fixture.json")
+        fixture_bytes = fixture.read_bytes()
+        try:
+            cfg = json.loads(fixture_bytes)
+            assert cfg["project_info"] == {"project_number": "000000000000", "project_id": "synthetic-foreground.invalid", "storage_bucket": "synthetic-foreground.invalid"}
+            assert len(cfg["client"]) == 3
+            assert {c["client_info"]["android_client_info"]["package_name"] for c in cfg["client"]} == {"org.telegram.messenger", os.environ["M33_BASE_PACKAGE"], package}
+            for c in cfg["client"]:
+                assert c["client_info"]["mobilesdk_app_id"] == "1:000000000000:android:0000000000000000000000"
+                assert c["api_key"] == [{"current_key": "SYNTHETIC_NONFUNCTIONAL_TEST_ONLY"}] and c["oauth_client"] == []
+                assert c["services"] == {"appinvite_service": {"other_platform_oauth_client": []}}
+        except Exception:
+            die("Reviewed nonfunctional Google compile fixture invalid")
+
+        props = Path("gradle.properties")
+        lib = Path("TMessagesProj/build.gradle")
+        app = Path("TMessagesProj_AppStandalone/build.gradle")
+        bv = Path("TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java")
+        launch = Path("TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java")
+        login = Path("TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java")
+        passport = Path("TMessagesProj/src/main/java/org/telegram/ui/PassportActivity.java")
+        sim = Path("TMessagesProj/src/main/java/org/telegram/messenger/simbinding/SimBindActivity.java")
+        manifest = Path("TMessagesProj/config/release/AndroidManifest_standalone.xml")
+        main_manifest = Path("TMessagesProj/src/main/AndroidManifest.xml")
+        dummy = bv.read_text()
+        m_id = re.search(r"public static int APP_ID\s*=\s*(\d+)\s*;", dummy)
+        m_hash = re.search(r'public static String APP_HASH\s*=\s*"([^"]+)"\s*;', dummy)
+        if not m_id or not m_hash:
+            die("Expected upstream API declarations changed")
+        if api_id == m_id.group(1) or api_hash.lower() == m_hash.group(1).lower():
+            die("The official/dummy API credential must not be used")
+
+        # Do not put credential values in checked-out Java/Gradle source.
+        # Only generated BuildConfig in ephemeral output contains API values.
+        def replace(path, text, before, after, count=1):
+            if text.count(before) != count:
+                die("Expected guarded anchor missing or ambiguous: " + str(path))
+            return text.replace(before, after)
+        def regex(path, text, pattern, after, count=1):
+            out, found = re.subn(pattern, lambda _: after, text, flags=re.M)
+            if found != count:
+                die("Expected guarded declaration changed: " + str(path))
+            return out
+
+        changes = {}
+        changes[props] = replace(props, props.read_text(), "APP_PACKAGE=org.telegram.messenger",
+                                 "APP_PACKAGE=" + os.environ["M33_BASE_PACKAGE"])
+        lib_src = lib.read_text()
+        if "PRIVATE_MOD" not in lib_src or "modPrivate" not in lib_src or "MOD_NO_PUSH" not in lib_src or "modNoPush" not in lib_src:
+            die("Required Phase5 private isolation opt-in absent")
+        lib_src = replace(lib, lib_src, "    defaultConfig {\n        minSdk 23",
+                          '    defaultConfig {\n'
+                          '        ndk { abiFilters "arm64-v8a" }\n'
+                          '        buildConfigField "int", "M33_API_ID", System.getenv("M33_TELEGRAM_API_ID")\n'
+                          '        buildConfigField "String", "M33_API_HASH", "\\\"" + System.getenv("M33_TELEGRAM_API_HASH") + "\\\""\n'
+                          '        minSdk 23')
+        changes[lib] = lib_src
+        app_src = app.read_text()
+        app_src = replace(app, app_src, '                abiFilters "armeabi-v7a", "arm64-v8a", "x86", "x86_64"', '                abiFilters "arm64-v8a"')
+        # UNSIGNED standalone. Only the later signing step receives key secrets.
+        app_src = replace(app, app_src, "            signingConfig signingConfigs.release", "            signingConfig = null")
+        app_src = replace(app, app_src, "    defaultConfig.applicationId = APP_PACKAGE",
+                          '    defaultConfig.applicationId = APP_PACKAGE\n'
+                          '    defaultConfig.manifestPlaceholders["m33MapsApiKey"] = System.getenv("M33_MAPS_API_KEY") ?: ""')
+        changes[app] = app_src
+
+        b = dummy
+        b = regex(bv, b, r"^(\s*public static int APP_ID\s*=\s*)\d+\s*;", "    public static int APP_ID = BuildConfig.M33_API_ID;")
+        b = regex(bv, b, r'^(\s*public static String APP_HASH\s*=\s*)"[^"]+"\s*;', "    public static String APP_HASH = BuildConfig.M33_API_HASH;")
+        for field in ("SAFETYNET_KEY", "GOOGLE_AUTH_CLIENT_ID", "HUAWEI_APP_ID"):
+            b = regex(bv, b, rf'^([ \t]*public static String {field}\s*=\s*)"[^"]*"\s*;', f'    public static String {field} = "";')
+        for field, value in (("CHECK_UPDATES", "false"), ("SUPPORTS_PASSKEYS", "false"),
+                             ("IS_BILLING_UNAVAILABLE", "true")):
+            b = regex(bv, b, rf"^([ \t]*public static boolean {field}\s*=\s*)(?:true|false)\s*;", f"    public static boolean {field} = {value};")
+        b = replace(bv, b, "public static boolean SUPPORTS_FPNV = !BuildConfig.MOD_NO_PUSH;", "public static boolean SUPPORTS_FPNV = false;")
+        # Do not advertise official-only SMS hash / Firebase auto-auth.
+        b = regex(bv, b, r'^[ \t]*return ApplicationLoader\.isStandaloneBuild\(\) \? "[^"]+" : \(DEBUG_VERSION \? "[^"]+" : "[^"]+"\);', '        return "";')
+        b = regex(bv, b, r'^[ \t]*public static String PLAYSTORE_APP_URL = "[^"]+";', '    public static String PLAYSTORE_APP_URL = "https://github.com/temadark991-cyber/m33-private-build/actions";')
+        b = regex(bv, b, r'^[ \t]*public static String HUAWEI_STORE_URL = "[^"]+";', '    public static String HUAWEI_STORE_URL = "https://github.com/temadark991-cyber/m33-private-build/actions";')
+        b = replace(bv, b, "LOGS_ENABLED = DEBUG_VERSION || sharedPreferences.getBoolean(\"logsEnabled\", DEBUG_VERSION);", "LOGS_ENABLED = false;")
+        changes[bv] = b
+
+        lp = launch.read_text()
+        lp = replace(launch, lp,
+                     "        if (!force && !BuildVars.CHECK_UPDATES) {\n            return;\n        }",
+                     "        if (!BuildVars.CHECK_UPDATES) {\n            if (progress != null) {\n                progress.end();\n            }\n            return;\n        }")
+        # The reviewed source itself gates these auth paths; preserve those gates.
+        gate = "!BuildConfig.MOD_NO_PUSH && PushListenerController.GooglePushListenerServiceProvider.INSTANCE.hasServices()"
+        if lp.count(gate) != 1:
+            die("Foreground phone-confirm guard changed")
+        changes[launch] = lp
+        if login.read_text().count("!BuildConfig.MOD_NO_PUSH && PushListenerController.GooglePushListenerServiceProvider.INSTANCE.hasServices()") != 1:
+            die("Foreground login guard changed")
+        if login.read_text().count('!BuildConfig.MOD_NO_PUSH && params.getBoolean("googleSignInAllowed")') != 2:
+            die("Foreground Google OAuth visibility guards changed")
+        for path in (passport, sim):
+            if path.read_text().count(gate) != 1:
+                die("Foreground server-code guard changed: " + str(path))
+
+        mp = manifest.read_text()
+        mp = replace(manifest, mp, 'android:label="@string/AppName"', 'android:label="M33 Messenger (foreground test)"')
+        mp = regex(manifest, mp,
+                   r'^[ \t]*<meta-data android:name="com\.google\.android\.maps\.v2\.API_KEY" android:value="[^"]+" />',
+                   '        <meta-data android:name="com.google.android.maps.v2.API_KEY" android:value="${m33MapsApiKey}" />')
+        changes[manifest] = mp
+        mmain = main_manifest.read_text()
+        for name, value in (("allowBackup", "modAllowBackup"), ("restoreAnyVersion", "modAllowBackup"),
+                            ("fullBackupContent", "modFullBackupContent"), ("dataExtractionRules", "modDataExtractionRules")):
+            if (f'android:{name}="' + "$" + "{" + value + '}"') not in mmain:
+                die("Required Phase5 backup/restore manifest placeholder missing")
+        if mmain.count('android:enabled="${modSystemContactsEnabled}"') != 3 or mmain.count('android:exported="${modSystemContactsEnabled}"') != 3 or 'android:mimeType="${modContactProfileMime}"' not in mmain:
+            die("Required Phase5 Android contact authority isolation missing")
+        rule = ET.parse("TMessagesProj/src/main/res/xml/private_mod_data_extraction_rules.xml").getroot()
+        domains = {"root", "file", "database", "sharedpref", "external", "device_root",
+                   "device_file", "device_database", "device_sharedpref"}
+        for section in ("cloud-backup", "device-transfer"):
+            node = rule.find(section)
+            if node is None or {e.get("domain") for e in node.findall("exclude") if e.get("path") == "./"} != domains or node.findall("include"):
+                die("Reviewed private extraction rules do not exclude every domain")
+        for path, data in changes.items():
+            path.write_text(data)
+        # Exact checked-in synthetic fixture only; no Firebase credentials or runtime initialization.
+        for path in (Path("TMessagesProj/google-services.json"), Path("TMessagesProj_AppStandalone/google-services.json")):
+            path.write_bytes(fixture_bytes)
+            path.chmod(0o600)
+        print("Private compile configuration validated (no credential values printed)")
+        PY
+    - name: Verify exact native artifact run provenance before download
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        NATIVE_ARTIFACT_ID: '18400547666'
+        NATIVE_ARTIFACT_DIGEST: dd9e62d770c38bd3165a665f1875f2b7e234618118000210bb6265c47516c48a
+        NATIVE_ARTIFACT_NAME: m33-native-foreground-arm64-53136545802-1
+      run: |
+        set -euo pipefail
+        set +x
+        python3 - <<'PY'
+        import json,os,re,subprocess,sys
+        repo=os.environ['GITHUB_REPOSITORY'];aid=os.environ['NATIVE_ARTIFACT_ID'];digest=os.environ['NATIVE_ARTIFACT_DIGEST']
+        if not re.fullmatch(r'[1-9][0-9]+',aid) or not re.fullmatch(r'(?:sha256:)?[0-9a-f]{64}',digest): sys.exit('Invalid native artifact identity')
+        try:
+            run=json.loads(subprocess.check_output(['gh','api','repos/'+repo+'/actions/runs/53136545802'],stderr=subprocess.DEVNULL))
+            assert run['status']=='completed' and run['conclusion']=='success' and run['head_sha']=='4f8a4bb7c3edf4ab2d2d20d9c178d72064355cd8' and run['head_branch']=='mod/perf-m33-phase5-foreground-native-proof'
+            d=json.loads(subprocess.check_output(['gh','api','repos/'+repo+'/actions/artifacts/'+aid],stderr=subprocess.DEVNULL));w=d['workflow_run']
+            assert d['id']==int(aid) and d['name']==os.environ['NATIVE_ARTIFACT_NAME'] and d['expired'] is False
+            assert d['digest'].removeprefix('sha256:')==digest.removeprefix('sha256:')
+            assert w['id']==53136545802 and w['repository_id']==int(os.environ['GITHUB_REPOSITORY_ID']) and w['head_repository_id']==int(os.environ['GITHUB_REPOSITORY_ID']) and w['head_sha']=='4f8a4bb7c3edf4ab2d2d20d9c178d72064355cd8'
+        except Exception: sys.exit('Native artifact metadata/digest provenance mismatch')
+        print('Native artifact metadata verified: exact trusted workflow run/digest')
+        PY
+    - name: Download only verified native artifact ID from same run
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        artifact-ids: '18400547666'
+        path: ${{ runner.temp }}/m33-native-import
+        merge-multiple: true
+        github-token: ${{ github.token }}
+        repository: temadark991-cyber/Telegram-Android
+        run-id: '53136545802'
+    - name: Verify native manifest/ELFs and configure prebuilt standalone packaging
+      working-directory: source
+      shell: bash
+      env:
+        NATIVE_MANIFEST_SHA256: f451565f11f0c218c996832d7b8c70f73353e725b498d0148480ce8d42fcbfe8
+      run: |
+        set -euo pipefail
+        set +x
+        umask 077
+        python3 - <<'PY'
+        import hashlib,json,os,re,struct,subprocess,sys
+        from pathlib import Path
+        def require(ok,message):
+            if not ok: sys.exit(message)
+        def cmd(*args): return subprocess.check_output(args,stderr=subprocess.DEVNULL,text=True).strip()
+        def sha(path):
+            h=hashlib.sha256()
+            with Path(path).open('rb') as f:
+                for chunk in iter(lambda:f.read(1024*1024),b''): h.update(chunk)
+            return h.hexdigest()
+        root=Path.cwd().resolve();repo=os.environ['REVIEWED_SOURCE_REPO'];source=os.environ['REVIEWED_SOURCE_SHA']
+        require(repo=='temadark991-cyber/Telegram-Android' and source=='01ce93eda1373ac395c03c1887d30bec186b8166','Wrong source pin')
+        require(cmd('git','rev-parse','HEAD')==source and cmd('git','rev-parse','HEAD^{tree}')=='7a0f1746d601dcddea3f9238b1d05a49551031cf','Wrong source commit/tree')
+        require(cmd('git','rev-parse','HEAD:TMessagesProj/jni')=='1a0c13d74bd8e3137a1b885fdedb18812fecb18d','Wrong native tree')
+        require(subprocess.run(['git','diff','--quiet','--','TMessagesProj/jni']).returncode==0,'Native tracked inputs changed')
+        status=subprocess.check_output(['git','submodule','status','--recursive'],text=True,stderr=subprocess.DEVNULL)
+        # Actual run 53133493470 checked out 27 recursive gitlinks; upstream .gitmodules
+        # intentionally marks exactly these two test262 suites update=none. They are
+        # not native input. Record both exclusions and verify exact parent gitlinks.
+        excluded={
+         'TMessagesProj/jni/twidget/nova-safe/tests/test262':('d53ebc8b1931d9f1541e43d59650776e4b766248','TMessagesProj/jni/twidget/nova-safe','tests/test262','868fb35330bfa16c9bd5706cbe09051c6fc959e7'),
+         'TMessagesProj/jni/twidget/widget-sandbox/packages/ios/Sources/CQuickJS/quickjs/test262':('5ef1e5723be95296f36afb0386676fed0205869c','TMessagesProj/jni/twidget/widget-sandbox/packages/ios/Sources/CQuickJS/quickjs','test262','91828e05a1c8d8a3dc5558c7dd9305bc2770c3dc')}
+        records=[];skipped=set()
+        for line in status.splitlines():
+            m=re.fullmatch(r'([ +\-U])([0-9a-f]{40}) ([^ ]+)(?: \(.*\))?',line)
+            require(bool(m),'Invalid recursive gitlink status record')
+            state,commit,path=m.groups();raw_path=root/path;p=raw_path.resolve();require(p.is_relative_to(root) and not raw_path.is_symlink(),'Recursive gitlink path escapes source or is a link')
+            if state=='-':
+                require(path in excluded and commit==excluded[path][0], 'Unexpected uninitialized recursive gitlink: '+path)
+                _,parent,relative,modules_blob=excluded[path];parent_path=root/parent
+                require(cmd('git','-C',str(parent_path),'ls-tree','HEAD','--',relative)==f'160000 commit {commit}\t{relative}','Excluded test gitlink differs')
+                require(cmd('git','-C',str(parent_path),'hash-object','.gitmodules')==modules_blob,'Excluded test .gitmodules differs')
+                require(cmd('git','-C',str(parent_path),'config','-f','.gitmodules','--get','submodule.'+relative+'.update')=='none','Excluded test is not upstream update=none')
+                require(not p.exists() or (p.is_dir() and not p.is_symlink() and not any(p.iterdir())),'Excluded test contains unexpected files')
+                skipped.add(path);records.append((path,commit,'upstream-test262-update-none'));continue
+            require(state==' ' and path not in excluded,'Mismatched or unexpectedly initialized recursive gitlink: '+path)
+            require(cmd('git','-C',str(p),'rev-parse','HEAD')==commit,'Wrong native submodule state')
+            require(not cmd('git','-C',str(p),'status','--porcelain','--untracked-files=no'),'Dirty tracked submodule: '+path)
+            records.append((path,commit,'checked-out'))
+        require(len(records)==29 and len({r[0] for r in records})==29 and skipped==set(excluded),'Unexpected recursive gitlink set')
+        submodules=hashlib.sha256(json.dumps(sorted(records),separators=(',',':')).encode()).hexdigest()
+        sdk=Path(os.environ.get('ANDROID_HOME') or os.environ['ANDROID_SDK_ROOT']).resolve();ndk=sdk/'ndk/27.2.12479018';cmake=sdk/'cmake/3.22.1';binpath=ndk/'toolchains/llvm/prebuilt/linux-x86_64/bin'
+        require(re.search(r'^Pkg.Revision\s*=\s*27\.2\.12479018\s*$',(ndk/'source.properties').read_text(),re.M),'NDK revision mismatch')
+        # Google SDK repository2-1.xml cmake;3.22.1 Linux archive:
+        # fd0a48b4a758310df8c7aa51f59840ed48fe7ed8 SHA1, verified 22,308,647 bytes,
+        # SHA256 9196644852a978012caf7a4067ba1898debf6cc204c3341562771e31080d6869.
+        # Android uses package revision 3.22.1 but executable embeds 3.22.1-g37088a8.
+        cmake_props=dict((k.strip(),v.strip()) for k,v in (line.split('=',1) for line in (cmake/'source.properties').read_text().splitlines() if '=' in line))
+        require(cmake_props.get('Pkg.Revision')=='3.22.1' and cmake_props.get('Pkg.Path')=='cmake;3.22.1','CMake SDK package revision/path mismatch')
+        cmake_hash=sha(cmake/'bin/cmake');ninja_hash=sha(cmake/'bin/ninja')
+        require(cmake_hash=='c8c39aee0443330e9b1866e1d85cc2405a4eec5dfbb468c5017c3eaecb4964f5','CMake executable differs from official SDK archive')
+        require(ninja_hash=='6fa84be1efc3ab25d1cf397d0bb35891e5f99316a35d89cd8c04be5898730174','Ninja executable differs from official SDK archive')
+        cmake_version=cmd(str(cmake/'bin/cmake'),'--version').splitlines()[0]
+        require(0<len(cmake_version)<128,'Official SDK CMake executable version output absent or excessive')
+        print('Verified official SDK CMake package/executable/Ninja:',cmake_version)
+        require((sdk/'platforms/android-36/android.jar').is_file() and (sdk/'build-tools/36.0.0/aapt2').is_file(),'SDK missing')
+        require('gradle-9.9.2-' in Path('gradle/wrapper/gradle-wrapper.properties').read_text(),'Gradle wrapper mismatch')
+        require("classpath 'com.android.tools.build:gradle:9.5.2'" in Path('build.gradle').read_text(),'AGP mismatch')
+        require('version "17' in subprocess.check_output(['java','-version'],stderr=subprocess.STDOUT,text=True),'JDK mismatch')
+        inputs={n:cmd('git','hash-object',n) for n in ('build.gradle','settings.gradle','gradle/wrapper/gradle-wrapper.properties','.gitmodules','TMessagesProj/jni/CMakeLists.txt','TMessagesProj/build.gradle','TMessagesProj_AppStandalone/build.gradle','gradle.properties')}
+        require(inputs['TMessagesProj/jni/CMakeLists.txt']=='607006ba680dce0814323ba6c6e354cf50f43728','Native CMakeLists changed')
+        toolchain={'ndk':'27.2.12479018','cmake':'3.22.1','sdk':'36','build_tools':'36.0.0','gradle':'9.9.2','agp':'9.5.2','jdk_major':17,'clang_sha256':sha(binpath/'clang'),'strip_sha256':sha(binpath/'llvm-strip'),'readelf_sha256':sha(binpath/'llvm-readelf'),'cmake_sha256':cmake_hash,'ninja_sha256':ninja_hash,'cmake_executable_version':cmake_version,'cmake_sdk_archive_sha256':'9196644852a978012caf7a4067ba1898debf6cc204c3341562771e31080d6869'}
+        expected={'schema':1,'source_repo':repo,'source_sha':source,'source_tree':'7a0f1746d601dcddea3f9238b1d05a49551031cf','native_tree':'1a0c13d74bd8e3137a1b885fdedb18812fecb18d','submodules_sha256':submodules,'submodule_count':len(records),'inputs':inputs,'toolchain':toolchain,'variant':'standalone','cmake_build_type':'RelWithDebInfo','abi':'arm64-v8a','android_platform':'android-23','android_stl':'c++_static','targets':['tmessages.49','twidget'],'strip_mode':'--strip-unneeded'}
+        LIBS=('libtmessages.49.so','libtwidget.so')
+        sysroot=ndk/'toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/23'
+        require(sysroot.is_dir(),'NDK arm64 API-23 sysroot absent')
+        allowed_needed={p.name for p in sysroot.glob('*.so')}|set(LIBS)
+        def elf_info(path):
+            p=Path(path);require(p.is_file() and not p.is_symlink() and 0<p.stat().st_size<=300*1024*1024,'Invalid native binary file')
+            data=p.read_bytes();require(data[:7]==b'\x7fELF\x02\x01\x01' and len(data)>=64,'Invalid ELF64 LE header')
+            require(struct.unpack_from('<HHI',data,16)==(3,183,1),'Not AArch64 shared ELF')
+            phoff=struct.unpack_from('<Q',data,32)[0];phentsize,phnum=struct.unpack_from('<HH',data,54)
+            require(phentsize==56 and 0<phnum<128 and phoff+phentsize*phnum<=len(data),'Invalid ELF program headers')
+            al=[struct.unpack_from('<Q',data,phoff+i*phentsize+48)[0] for i in range(phnum) if struct.unpack_from('<I',data,phoff+i*phentsize)[0]==1]
+            require(al and all(a>=16384 and a&(a-1)==0 for a in al),'Missing 16KiB ELF LOAD alignment')
+            dyn=cmd(str(binpath/'llvm-readelf'),'-d',str(p));soname=re.findall(r'\(SONAME\).*?\[([^]]+)\]',dyn);needed=re.findall(r'\(NEEDED\).*?\[([^]]+)\]',dyn)
+            print('ELF check',p.name,'SONAME match=',soname==[p.name],'needed=',sorted(needed),'min_load_align=',min(al))
+            require(soname==[p.name] and needed and len(needed)==len(set(needed)) and set(needed)<=allowed_needed,'Unexpected ELF SONAME/DT_NEEDED')
+            require('(RPATH)' not in dyn and '(RUNPATH)' not in dyn,'Unexpected ELF runtime search path')
+            return {'name':p.name,'size':len(data),'sha256':hashlib.sha256(data).hexdigest(),'soname':soname[0],'needed':sorted(needed),'min_load_align':min(al)}
+
+        import shutil
+        stage=Path(os.environ['RUNNER_TEMP'])/'m33-native-import'
+        require(stage.is_dir() and not stage.is_symlink(),'Native import directory missing')
+        require({x.name for x in stage.iterdir()}==set(LIBS)|{'provenance.json'} and all(x.is_file() and not x.is_symlink() for x in stage.iterdir()),'Unexpected native artifact files or links')
+        provenance=stage/'provenance.json';require(provenance.stat().st_size<16384 and sha(provenance)==os.environ['NATIVE_MANIFEST_SHA256'],'Native provenance digest mismatch')
+        p=json.loads(provenance.read_text());run=p.pop('run');infos=p.pop('libraries')
+        require(p==expected,'Source/submodule/toolchain/ABI/configuration provenance mismatch')
+        require(run=={'repository':'temadark991-cyber/Telegram-Android','head_sha':'4f8a4bb7c3edf4ab2d2d20d9c178d72064355cd8','workflow_sha':'4f8a4bb7c3edf4ab2d2d20d9c178d72064355cd8','workflow_ref':'temadark991-cyber/Telegram-Android/.github/workflows/ci-phase5-native-prebuild.yml@refs/heads/mod/perf-m33-phase5-foreground-native-proof','run_id':'53136545802','run_attempt':'1'},'Native producing public workflow provenance mismatch')
+        require(infos==[elf_info(stage/name) for name in LIBS],'Native artifact file digest/ELF metadata mismatch')
+        # Only ephemeral Gradle DSL changes. Preserve exact prior packaging guards and all app/manifest code.
+        lib=Path('TMessagesProj/build.gradle');s=lib.read_text()
+        outer="    externalNativeBuild {\n        cmake {\n            path 'jni/CMakeLists.txt'\n        }\n    }\n"
+        inner="        externalNativeBuild {\n            cmake {\n                version '3.22.1'\n                arguments '-DANDROID_STL=c++_static', '-DANDROID_PLATFORM=android-23' //, '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'\n                targets 'tmessages.49', 'twidget'\n            }\n        }\n"
+        anchor="    namespace 'org.telegram.messenger'"
+        require(s.count(outer)==1 and s.count(inner)==1 and s.count(anchor)==1,'External native Gradle anchor changed')
+        require(s.count('externalNativeBuild {')==2 and s.count('sourceSets {')==0,'Unexpected native/sourceSet declarations')
+        require('ndk { abiFilters "arm64-v8a" }' in s and 'abiFilters "arm64-v8a"' in Path('TMessagesProj_AppStandalone/build.gradle').read_text(),'ARM64 Gradle guards absent')
+        s=s.replace(outer,'').replace(inner,'').replace(anchor,"    sourceSets {\n        standalone {\n            jniLibs.srcDir file('m33-native-prebuilt')\n        }\n    }\n\n"+anchor)
+        require('externalNativeBuild {' not in s and s.count('jniLibs.srcDir')==1,'Native registration remains')
+        require(not Path('TMessagesProj/.cxx').exists() and not Path('TMessagesProj/build/intermediates/cxx').exists(),'Fresh package job already has native build state')
+        dest=Path('TMessagesProj/m33-native-prebuilt/arm64-v8a');require(not dest.exists(),'Unexpected prior prebuilt libraries');dest.mkdir(parents=True)
+        for name in LIBS: shutil.copyfile(stage/name,dest/name)
+        lib.write_text(s)
+        print('Exact native artifact verified and standalone jniLibs only configured; no CMake registration')
+        PY
+    - name: Disable both R8 and resource shrinking for nondebuggable functional test only
+      working-directory: source
+      shell: bash
+      run: |
+        set -euo pipefail
+        set +x
+        python3 - <<'PY'
+        from pathlib import Path
+        import sys
+        p=Path('TMessagesProj_AppStandalone/build.gradle');s=p.read_text()
+        old="""        standalone {
+                    matchingFallbacks = ['release']
+                    debuggable false
+                    jniDebuggable false
+                    signingConfig = null
+                    applicationIdSuffix ".web"
+                    minifyEnabled true
+                    shrinkResources true
+                    multiDexEnabled true"""
+        if s.count(old)!=1 or s.count('minifyEnabled true')!=1 or s.count('shrinkResources true')!=1:
+            sys.exit('Reviewed standalone optimization declaration changed')
+        new=old.replace('minifyEnabled true','minifyEnabled false').replace('shrinkResources true','shrinkResources false')
+        s=s.replace(old,new)
+        if s.count(new)!=1 or 'minifyEnabled true' in s or 'shrinkResources true' in s:
+            sys.exit('Unminified functional-test variant guard failed')
+        p.write_text(s)
+        print('Standalone remains nondebuggable and unsigned; both R8/shrink disabled for FIRST FUNCTIONAL TEST ONLY, not final performance benchmark')
+        PY
+    - name: Capture exact unminified nondebuggable standalone D8 task graph ONLY
+      working-directory: source
+      shell: bash
+      env:
+        M33_TELEGRAM_API_ID: '2147483647'
+        M33_TELEGRAM_API_HASH: '00000000000000000000000000000000'
+        M33_MAPS_API_KEY: ''
+      run: |
+        set -euo pipefail
+        set +x
+        umask 077
+        work="$RUNNER_TEMP/m33-d8-graph";mkdir -p "$work"
+        export GRADLE_USER_HOME="$work/gradle"
+        opts=(--no-daemon --no-parallel --max-workers=1 --console=plain --no-build-cache --no-configuration-cache -PmodPrivate=true -PmodNoPush=true -PAPP_PACKAGE=dev.temadark.m33messenger)
+        ./gradlew "${opts[@]}" --dry-run :TMessagesProj_AppStandalone:assembleAfatStandalone >"$work/graph.log" 2>&1 || { echo 'Synthetic graph dry-run failed (no archive/log upload)'; exit 1; }
+        python3 - "$work/graph.log" <<'PY'
+        import re,sys
+        from pathlib import Path
+        records=[]
+        for line in Path(sys.argv[1]).read_text(errors='replace').splitlines():
+            m=re.fullmatch(r'(:[A-Za-z0-9_:.\[\],-]+)\s+SKIPPED',line.strip())
+            if m:records.append(m.group(1))
+        app=[x for x in records if x.startswith(':TMessagesProj_AppStandalone:') and re.search(r'dex|R8|shrink',x,re.I)]
+        print('Actual standalone unminified Gradle graph task count:',len(records))
+        for task in app[:40]:print('Observed D8/task:',task)
+        if not records or len(app)>40 or any(re.search(r'CMake|NdkBuild|externalNative|JsonModel|R8|shrink.*Resources',x,re.I) for x in records):sys.exit('Unexpected native/R8/shrink task in dry-run')
+        required=(':TMessagesProj_AppStandalone:dexBuilderAfatStandalone',':TMessagesProj_AppStandalone:mergeExtDexAfatStandalone',':TMessagesProj_AppStandalone:mergeDexAfatStandalone',':TMessagesProj_AppStandalone:assembleAfatStandalone')
+        for t in required:
+            if records.count(t)!=1:sys.exit('Expected nondebuggable D8 task missing/ambiguous: '+t)
+        for t in (':TMessagesProj_AppStandalone:mergeProjectDexAfatStandalone',':TMessagesProj_AppStandalone:mergeLibDexAfatStandalone'):
+            if t in records:sys.exit('Unexpected debuggable D8 merging task: '+t)
+        if list(Path('TMessagesProj_AppStandalone/build').rglob('*.apk')) or list(Path('TMessagesProj/build').rglob('*.class')) or Path('TMessagesProj/.cxx').exists():sys.exit('Dry-run created unexpected compiled output')
+        print('Exact nondebuggable standalone D8 graph verified: MERGE_EXTERNAL_LIBS + MERGE_ALL, zero native/R8/shrink; no compilation or APK')
+        PY
+        rm -f "$work/graph.log"
+    - name: Remove disposable dry-run state
+      if: always()
+      shell: bash
+      run: |
+        rm -rf -- "$GITHUB_WORKSPACE/source" "$RUNNER_TEMP/m33-d8-graph" "$RUNNER_TEMP/m33-native-import"
