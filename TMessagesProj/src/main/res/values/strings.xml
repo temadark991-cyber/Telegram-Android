@@ -6339,8 +6339,8 @@
     <string name="LiteOptionsParticles">Particles</string>
     <string name="LiteSmoothTransitions">Enable Smooth Transitions</string>
     <string name="LiteSmoothTransitionsInfo">You can disable animated transitions between different sections of the apps.</string>
-    <string name="ModBackgroundOptimization">Background Optimization</string>
-    <string name="ModBackgroundOptimizationInfo">Stops idle animation ticks in the background without disabling notifications or calls.</string>
+    <string name="ModBackgroundOptimization">Performance Optimization</string>
+    <string name="ModBackgroundOptimizationInfo">Uses static avatars in chat lists, skips speculative story downloads until stories are opened, and stops idle animation ticks in the background without disabling notifications or calls.</string>
     <string name="DynamicPackOrder">Dynamic Pack Order</string>
     <string name="DynamicPackOrderInfo">Automatically place recently used sticker packs at the front of the panel.</string>
     <string name="DynamicPackOrderOff">Dynamic Order Off</string>

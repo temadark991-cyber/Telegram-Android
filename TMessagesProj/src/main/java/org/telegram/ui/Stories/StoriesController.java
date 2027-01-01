@@ -72,6 +72,7 @@ import org.telegram.ui.Stories.recorder.StoryEntry;
 import org.telegram.ui.Stories.recorder.StoryPrivacyBottomSheet;
 import org.telegram.ui.Stories.recorder.StoryRecorder;
 import org.telegram.ui.Stories.recorder.StoryUploadingService;
+import org.telegram.utils.settings.SharedSettings;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -611,16 +612,16 @@ public class StoriesController {
             return;
         }
         long dialogId = DialogObject.getPeerDialogId(userStories.peer);
-        preloadStory(dialogId, userStories.stories.get(preloadPosition));
+        preloadStory(dialogId, userStories.stories.get(preloadPosition), true);
         if (preloadPosition > 0) {
-            preloadStory(dialogId, userStories.stories.get(preloadPosition - 1));
+            preloadStory(dialogId, userStories.stories.get(preloadPosition - 1), true);
         }
         if (preloadPosition < userStories.stories.size() - 1) {
-            preloadStory(dialogId, userStories.stories.get(preloadPosition + 1));
+            preloadStory(dialogId, userStories.stories.get(preloadPosition + 1), true);
         }
     }
 
-    private void preloadStory(long dialogId, TL_stories.StoryItem storyItem) {
+    private void preloadStory(long dialogId, TL_stories.StoryItem storyItem, boolean speculative) {
         if (storyItem.attachPath != null) {
             return;
         }
@@ -630,6 +631,10 @@ public class StoriesController {
         }
         boolean isVideo = storyItem.media != null && MessageObject.isVideoDocument(TLMessageMediaHelper.getDocument(storyItem.media));
         storyItem.dialogId = dialogId;
+        // Skip only passive list/update preloads; keep the story metadata and viewer requests.
+        if (speculative && SharedSettings.backgroundOptimization.get()) {
+            return;
+        }
         if (isVideo) {
             TLRPC.PhotoSize size = FileLoader.getClosestPhotoSizeWithSize(TLMessageMediaHelper.getDocument(storyItem.media).thumbs, 1000);
             FileLoader.getInstance(currentAccount).loadFile(getStoryVideoDocument(currentAccount, storyItem), storyItem, FileLoader.PRIORITY_LOW, 1);
@@ -917,7 +922,7 @@ public class StoriesController {
                     changed = true;
                     currentUserStory.stories.add(newStory);
                     FileLog.d("StoriesController add new story id=" + newStory.id + " total stories count " + currentUserStory.stories.size());
-                    preloadStory(dialogId, newStory);
+                    preloadStory(dialogId, newStory, true);
                     notify = true;
                     applyToList(currentUserStory);
                 }
@@ -1584,7 +1589,8 @@ public class StoriesController {
                             for (int j = 0; j < userStories2.stories.size(); j++) {
                                 if (userStories2.stories.get(j).id == res.stories.get(i).id) {
                                     userStories2.stories.set(j, res.stories.get(i));
-                                    preloadStory(dialogId, res.stories.get(i));
+                                    // Skipped stories are resolved from the viewer; keep its preload path.
+                                    preloadStory(dialogId, res.stories.get(i), false);
                                 }
                             }
                         }
