@@ -11,7 +11,7 @@ on:
 
 env:
   TELEGRAM_REPOSITORY: temadark991-cyber/Telegram-Android
-  TELEGRAM_COMMIT: da1068c433ed8d007f44818c137df97348191fde
+  TELEGRAM_COMMIT: 4855feeab60c434a5e92d391393a9e77b0089f81
 
 permissions:
   contents: read
