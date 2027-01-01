@@ -292,4 +292,6 @@
     <string name="ModMaskOwnPhoneNumber">Скрывать свой номер телефона</string>
     <string name="ModMaskOwnPhoneNumberInfo">Скрывать свой номер в шапках настроек и своего профиля, а также в строках номера профиля. Номер может отображаться в напоминаниях о проверке, при проверке или смене номера. Настройки приватности Telegram не меняются.</string>
     <string name="ModOwnPhoneNumberMasked">Номер скрыт</string>
+    <string name="ModDisablePullToNext">Отключить переход к следующему непрочитанному</string>
+    <string name="ModDisablePullToNextInfo">Не открывать следующий непрочитанный канал или тему при дополнительном свайпе в конце текущего. Обычная прокрутка, ответы и ручная навигация не меняются.</string>
 </resources>

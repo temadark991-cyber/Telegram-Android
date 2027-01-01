@@ -1219,6 +1219,7 @@ public class ChatActivity extends BaseFragment implements
     private float pullingDownOffset, pullingBottomOffset;
     private ChatPullingDownDrawable pullingDownDrawable;
     private Animator pullingDownBackAnimator;
+    private int modPullNextGeneration;
     private boolean fromPullingDownTransition;
     private boolean toPullingDownTransition;
     private ChatActivity pullingDownAnimateToActivity;
@@ -2908,6 +2909,9 @@ public class ChatActivity extends BaseFragment implements
         }
 
         observersGroup = getNotificationCenter().createObserversGroup(this);
+        if (BuildConfig.PRIVATE_MOD) {
+            observersGroup.addGlobal(NotificationCenter.modPullToNextChanged);
+        }
 
         getNotificationCenter().addPostponeNotificationsCallback(postponeNotificationsWhileLoadingCallback);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.closeChats);
@@ -5249,7 +5253,10 @@ public class ChatActivity extends BaseFragment implements
                 if (e.getAction() == MotionEvent.ACTION_DOWN) {
                     scrollByTouch = true;
                 }
-                if (pullingDownOffset != 0 && (e.getAction() == MotionEvent.ACTION_UP || e.getAction() == MotionEvent.ACTION_CANCEL)) {
+                if (pullingDownOffset != 0 && isModPullToNextDisabled() &&
+                        (e.getAction() == MotionEvent.ACTION_UP || e.getAction() == MotionEvent.ACTION_CANCEL)) {
+                    abortModPullToNext();
+                } else if (pullingDownOffset != 0 && (e.getAction() == MotionEvent.ACTION_UP || e.getAction() == MotionEvent.ACTION_CANCEL)) {
                     float progress = Math.min(1f, pullingDownOffset / AndroidUtilities.dp(110));
                     if (e.getAction() == MotionEvent.ACTION_UP && progress == 1 && pullingDownDrawable != null && !pullingDownDrawable.emptyStub) {
                         if (pullingDownDrawable.animationIsRunning()) {
@@ -5262,8 +5269,11 @@ public class ChatActivity extends BaseFragment implements
                             animator.setDuration(200);
                             animator.setInterpolator(CubicBezierInterpolator.DEFAULT);
                             animator.start();
+                            final int gestureGeneration = modPullNextGeneration;
                             pullingDownDrawable.runOnAnimationFinish(() -> {
-                                animateToNextChat();
+                                if (gestureGeneration == modPullNextGeneration) {
+                                    animateToNextChat();
+                                }
                             });
                         } else {
                             animateToNextChat();
@@ -6788,6 +6798,9 @@ public class ChatActivity extends BaseFragment implements
 
             @Override
             public int scrollVerticallyBy(int dy, RecyclerView.Recycler recycler, RecyclerView.State state) {
+                if (pullingDownOffset != 0 && isModPullToNextDisabled()) {
+                    abortModPullToNext();
+                }
                 if (dy < 0 && pullingDownOffset != 0) {
                     pullingDownOffset += dy;
                     if (pullingDownOffset < 0) {
@@ -6818,7 +6831,8 @@ public class ChatActivity extends BaseFragment implements
                 if (!foundTopView) {
                     scrolled = super.scrollVerticallyBy(dy, recycler, state);
                 }
-                final boolean allowPullingDownScroll = !isInPollAddOptionMode() && !hasSelectedMessages();
+                final boolean allowPullingDownScroll = !isInPollAddOptionMode() && !hasSelectedMessages() &&
+                        !isModPullToNextDisabled();
                 if (allowPullingDownScroll && dy > 0 && scrolled == 0 && (ChatObject.isChannel(currentChat) && !currentChat.megagroup || isTopic && !UserObject.isBotForum(currentUser)) && chatMode != MODE_SAVED && chatMode != MODE_WELCOME_MESSAGES && chatMode != MODE_SCHEDULED && chatListView.getScrollState() == RecyclerView.SCROLL_STATE_DRAGGING && !chatListView.isFastScrollAnimationRunning() && !chatListView.isMultiselect() && !isReport()) {
                     if (pullingDownOffset == 0 && pullingDownDrawable != null) {
                         if (nextChannels != null && !nextChannels.isEmpty()) {
@@ -11926,7 +11940,38 @@ public class ChatActivity extends BaseFragment implements
         fragmentView.requestLayout();
     }
 
+    private boolean isModPullToNextDisabled() {
+        return BuildConfig.PRIVATE_MOD && SharedSettings.disablePullToNext.get();
+    }
+
+    private void abortModPullToNext() {
+        // Invalidate a pending drawable callback even if the option is quickly switched back off.
+        modPullNextGeneration++;
+        if (toPullingDownTransition || pullingDownAnimateToActivity != null) {
+            return; // A navigation already accepted before the switch keeps its transition.
+        }
+        final boolean hadPull = pullingDownOffset != 0 ||
+                pullingDownBackAnimator != null && pullingDownBackAnimator.isStarted() ||
+                animatorPullingDownContainerVisibility.getFloatValue() != 0f;
+        if (pullingDownBackAnimator != null) {
+            pullingDownBackAnimator.removeAllListeners();
+            pullingDownBackAnimator.cancel();
+            pullingDownBackAnimator = null;
+        }
+        pullingDownOffset = 0;
+        if (hadPull && chatListView != null && fragmentView != null) {
+            animatorPullingDownContainerVisibility.setValue(false, false);
+            chatListView.setOverScrollMode(View.OVER_SCROLL_ALWAYS);
+            chatListView.invalidate();
+            fragmentView.invalidate();
+        }
+    }
+
     private void animateToNextChat() {
+        if (isModPullToNextDisabled()) {
+            abortModPullToNext();
+            return;
+        }
         if (pullingDownDrawable == null) {
             return;
         }
@@ -22172,7 +22217,11 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public void didReceivedNotification(int id, int account, final Object... args) {
-        if (id == NotificationCenter.messagesDidLoad) {
+        if (id == NotificationCenter.modPullToNextChanged) {
+            if (BuildConfig.PRIVATE_MOD && args.length > 0 && Boolean.TRUE.equals(args[0])) {
+                abortModPullToNext();
+            }
+        } else if (id == NotificationCenter.messagesDidLoad) {
             didReceivedNotification_messagesDidLoad(id, account, args);
         } else {
             didReceivedNotification2(id, account, args);

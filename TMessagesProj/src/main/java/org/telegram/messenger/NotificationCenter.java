@@ -400,6 +400,7 @@ public class NotificationCenter {
     public static final int modPerformanceOptimizationChanged = totalEvents++;
     public static final int modStoryStripChanged = totalEvents++;
     public static final int modOwnPhoneMaskChanged = totalEvents++;
+    public static final int modPullToNextChanged = totalEvents++;
 
     public static boolean alreadyLogged;
 

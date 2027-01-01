@@ -56,6 +56,9 @@ public final class SharedSettings {
     public static final BooleanSetting maskOwnPhoneNumber =
         BooleanSetting.of("mod_mask_own_phone_number", false);
 
+    public static final BooleanSetting disablePullToNext =
+        BooleanSetting.of("mod_disable_pull_to_next", false);
+
     private static boolean isGalaxyM33(String manufacturer, String model) {
         return "samsung".equalsIgnoreCase(manufacturer) &&
             ("SM-M336B".equalsIgnoreCase(model) || "SM-M336B/DS".equalsIgnoreCase(model) ||

@@ -12356,4 +12356,6 @@
     <string name="ModMaskOwnPhoneNumber">Mask my phone number</string>
     <string name="ModMaskOwnPhoneNumberInfo">Hide your own number in Settings and profile headers and in profile phone rows. The number can still be shown in account verification reminders, verification, or change screens. This does not change Telegram phone number privacy settings.</string>
     <string name="ModOwnPhoneNumberMasked">Number hidden</string>
+    <string name="ModDisablePullToNext">Disable pull to next unread chat</string>
+    <string name="ModDisablePullToNextInfo">Prevent the extra pull gesture at the end of a channel or topic from opening the next unread one. Normal scrolling, replies and manual navigation still work.</string>
 </resources>
