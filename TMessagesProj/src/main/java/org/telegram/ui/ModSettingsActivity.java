@@ -20,6 +20,7 @@ public class ModSettingsActivity extends UniversalFragment {
 
     private static final int ID_HIDE_OUTGOING_TYPING = 1;
     private static final int ID_CONFIRM_OUTGOING_CALL = 2;
+    private static final int ID_CONFIRM_QUICK_MEDIA_SEND = 3;
 
     @Override
     public boolean onFragmentCreate() {
@@ -64,6 +65,8 @@ public class ModSettingsActivity extends UniversalFragment {
         items.add(UItem.asShadow(getString(R.string.ModHideOutgoingTypingInfo)));
         items.add(UItem.asCheck(ID_CONFIRM_OUTGOING_CALL, getString(R.string.ModConfirmOutgoingCall)).setChecked(SharedSettings.confirmOutgoingCall.get()));
         items.add(UItem.asShadow(getString(R.string.ModConfirmOutgoingCallInfo)));
+        items.add(UItem.asCheck(ID_CONFIRM_QUICK_MEDIA_SEND, getString(R.string.ModConfirmQuickMediaSend)).setChecked(SharedSettings.confirmQuickMediaSend.get()));
+        items.add(UItem.asShadow(getString(R.string.ModConfirmQuickMediaSendInfo)));
     }
 
     @Override
@@ -77,6 +80,9 @@ public class ModSettingsActivity extends UniversalFragment {
                 break;
             case ID_CONFIRM_OUTGOING_CALL:
                 SharedSettings.confirmOutgoingCall.toggle();
+                break;
+            case ID_CONFIRM_QUICK_MEDIA_SEND:
+                SharedSettings.confirmQuickMediaSend.toggle();
                 break;
             default:
                 return;

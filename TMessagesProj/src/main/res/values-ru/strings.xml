@@ -281,4 +281,8 @@
     <string name="ModConfirmVoiceCall">Начать голосовой звонок?</string>
     <string name="ModConfirmVideoCall">Начать видеозвонок?</string>
     <string name="ModConfirmCallTo">Позвонить %1$s?</string>
+    <string name="ModConfirmQuickMediaSend">Подтверждать отправку стикеров и GIF</string>
+    <string name="ModConfirmQuickMediaSendInfo">Спрашивать перед быстрой отправкой стикера или GIF из клавиатуры чата. Меню предпросмотра, подписи, отложенная и платная отправка работают как прежде.</string>
+    <string name="ModConfirmQuickSticker">Отправить этот стикер?</string>
+    <string name="ModConfirmQuickGif">Отправить GIF?</string>
 </resources>

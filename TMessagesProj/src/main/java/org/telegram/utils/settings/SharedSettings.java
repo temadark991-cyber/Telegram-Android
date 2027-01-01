@@ -44,6 +44,9 @@ public final class SharedSettings {
     public static final BooleanSetting confirmOutgoingCall =
         BooleanSetting.of("mod_confirm_outgoing_call", false);
 
+    public static final BooleanSetting confirmQuickMediaSend =
+        BooleanSetting.of("mod_confirm_quick_media_send", false);
+
     private static boolean isGalaxyM33(String manufacturer, String model) {
         return "samsung".equalsIgnoreCase(manufacturer) &&
             ("SM-M336B".equalsIgnoreCase(model) || "SM-M336B/DS".equalsIgnoreCase(model) ||

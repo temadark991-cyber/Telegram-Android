@@ -130,6 +130,7 @@ import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.BirthdayController;
 import org.telegram.messenger.BotForumHelper;
 import org.telegram.messenger.BotWebViewVibrationEffect;
+import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.ContactsController;
@@ -225,6 +226,7 @@ import org.telegram.ui.iv.BlockRow;
 import org.telegram.ui.iv.RichEditor;
 import org.telegram.ui.iv.RichHtml;
 import org.telegram.ui.iv.RichMessageConvert;
+import org.telegram.utils.settings.SharedSettings;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -785,6 +787,8 @@ public class ChatActivityEnterView extends FrameLayout implements
     private boolean isPaste;
 
     private boolean destroyed;
+    private AlertDialog modQuickMediaConfirmation;
+    private Object modQuickMediaItem;
 
     private MessageObject editingMessageObject;
     private boolean editingCaption;
@@ -11275,6 +11279,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     public void onDestroy() {
+        dismissModQuickMediaConfirmation();
         aiAlwaysCancel(false); // [AI-ALWAYS]
         if (voiceLive != null) { // [VOICE-LIVE]
             voiceLive.onDestroy();
@@ -11440,6 +11445,7 @@ public class ChatActivityEnterView extends FrameLayout implements
 
     public void onPause() {
         isPaused = true;
+        dismissModQuickMediaConfirmation();
         if (voiceLive != null) voiceLive.dispose("chat paused"); // [VOICE-LIVE]
         if (dictHold() && recordingAudioVideo) dictRecordingStop(); // [DICT-VOICE] nothing records: the text stays
         if (senderSelectPopupWindow != null) {
@@ -11664,6 +11670,9 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     public void setDialogId(long id, int account) {
+        if (dialog_id != id || currentAccount != account) {
+            dismissModQuickMediaConfirmation();
+        }
         dialog_id = id;
         AndroidUtilities.runOnUIThread(this::updateAiAlways); // [AI-ALWAYS] after the account switch below
         if (currentAccount != account) {
@@ -12537,6 +12546,135 @@ public class ChatActivityEnterView extends FrameLayout implements
             send.run();
             return false;
         }
+    }
+
+    private void clearModQuickMediaConfirmation(AlertDialog dialog) {
+        if (modQuickMediaConfirmation == dialog) {
+            modQuickMediaConfirmation = null;
+            modQuickMediaItem = null;
+        }
+    }
+
+    private void dismissModQuickMediaConfirmation() {
+        AlertDialog dialog = modQuickMediaConfirmation;
+        if (dialog == null) {
+            return;
+        }
+        clearModQuickMediaConfirmation(dialog);
+        if (dialog.isShowing()) {
+            try {
+                dialog.dismiss();
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        }
+    }
+
+    private long quickMediaSendAsPeerId() {
+        TLGen_Chat chat = parentFragment != null ? parentFragment.getCurrentChat() : null;
+        return chat == null ? UserConfig.getInstance(currentAccount).getClientUserId() :
+                ChatObject.getSendAsPeerId(chat, MessagesController.getInstance(currentAccount).getChatFull(chat.id), true);
+    }
+
+    private boolean isQuickMediaContextVisible(ChatActivity fragment, Activity activity) {
+        ForegroundDetector foreground = ForegroundDetector.getInstance();
+        return !destroyed && !isPaused && isAttachedToWindow() && isShown() &&
+                parentFragment == fragment && parentActivity == activity &&
+                fragment != null && !fragment.isPaused() && fragment.isLastFragment() &&
+                !fragment.isInPreviewMode() && fragment.getParentActivity() == activity &&
+                activity != null && !activity.isFinishing() && !activity.isDestroyed() &&
+                foreground != null && foreground.getForegroundActivity() == activity;
+    }
+
+    /** Only immediate keyboard taps ask; a preview/send menu, editor, scheduled or paid send retains its own flow. */
+    private boolean confirmModQuickMediaTap(View origin, Object media, Object parent, boolean gif, boolean notify,
+            int scheduleDate, int scheduleRepeatPeriod, Runnable onConfirmed) {
+        if (!BuildConfig.PRIVATE_MOD || !SharedSettings.confirmQuickMediaSend.get() || origin == null ||
+                media == null || !notify || scheduleDate != 0 || scheduleRepeatPeriod != 0 ||
+                isStories || isLiveComment || editingMessageObject != null || isInScheduleMode() ||
+                parentFragment == null || parentFragment.getChatMode() != ChatActivity.MODE_DEFAULT ||
+                parentFragment.isInPreviewMode() || delegate == null || delegate.getReplyToStory() != null ||
+                slowModeTimer > 0 || (replyingQuote != null && replyingQuote.outdated) ||
+                AlertsCreator.needsPaidMessageAlert(currentAccount, dialog_id)) {
+            return false;
+        }
+        final TLGen_BotInlineResult inline = gif && media instanceof TLGen_BotInlineResult ? (TLGen_BotInlineResult) media : null;
+        final TLRPC.Document document = media instanceof TLRPC.Document ? (TLRPC.Document) media : inline != null ? inline.document : null;
+        if (inline == null && document == null) {
+            return false;
+        }
+        final TLGen_User bot = inline != null && parent instanceof TLGen_User ? (TLGen_User) parent : null;
+        if (inline != null && (bot == null || (document == null && inline.content == null))) {
+            return false;
+        }
+        final long documentId = document != null ? document.id : 0;
+        final long documentHash = document != null ? document.access_hash : 0;
+        final String resultId = inline != null ? inline.id : null;
+        final long queryId = inline != null ? inline.query_id : 0;
+        final long botId = bot != null ? bot.id : 0;
+        final Object resultContent = inline != null ? inline.content : null;
+        final ChatActivity fragment = parentFragment;
+        final Activity activity = parentActivity;
+        if (!isQuickMediaContextVisible(fragment, activity)) {
+            return true;
+        }
+        if (modQuickMediaConfirmation != null && modQuickMediaConfirmation.isShowing() && modQuickMediaItem == media) {
+            return true;
+        }
+        dismissModQuickMediaConfirmation();
+        final int account = currentAccount, selectedAccount = UserConfig.selectedAccount;
+        final long accountUserId = UserConfig.getInstance(account).getClientUserId();
+        final long dialogId = dialog_id, topicId = fragment.getTopicId(), monoPeerId = getSendMonoForumPeerId(), sendAs = quickMediaSendAsPeerId();
+        final int threadId = getThreadMessageId();
+        final long sendEffect = effectId;
+        final ChatActivityEnterViewDelegate originalDelegate = delegate;
+        final MessageObject reply = replyingMessageObject, replyTop = replyingTopMessage;
+        final int replyId = reply != null ? reply.getId() : 0, replyTopId = replyTop != null ? replyTop.getId() : 0;
+        final ChatActivity.ReplyQuote quote = replyingQuote;
+        final int quoteStart = quote != null ? quote.start : 0, quoteEnd = quote != null ? quote.end : 0;
+        final int quoteOffset = quote != null ? quote.offset : 0, quoteLength = quote != null ? quote.length : 0;
+        final MessageObject quoteMessage = quote != null ? quote.message : null;
+        final String quoteText = quote != null ? quote.text : null;
+        final int quoteTask = quote != null ? quote.task_id : 0, quoteRichOffset = quote != null ? quote.richOffset : 0;
+        final byte[] quoteOption = quote != null && quote.option_id != null ? quote.option_id.clone() : null;
+        AlertDialog confirmation = new AlertDialog.Builder(activity, resourcesProvider)
+                .setTitle(getString(gif ? R.string.ModConfirmQuickGif : R.string.ModConfirmQuickSticker))
+                .setNegativeButton(getString(R.string.Cancel), null)
+                .setPositiveButton(getString(R.string.Send), (dialog, which) -> {
+                    if (modQuickMediaConfirmation != dialog) {
+                        return;
+                    }
+                    clearModQuickMediaConfirmation(dialog);
+                    if (!SharedSettings.confirmQuickMediaSend.get() || !isQuickMediaContextVisible(fragment, activity) ||
+                            currentAccount != account || UserConfig.selectedAccount != selectedAccount ||
+                            accountUserId == 0 || UserConfig.getInstance(account).getClientUserId() != accountUserId ||
+                            dialog_id != dialogId || fragment.getDialogId() != dialogId || fragment.getTopicId() != topicId ||
+                            getThreadMessageId() != threadId || getSendMonoForumPeerId() != monoPeerId || quickMediaSendAsPeerId() != sendAs ||
+                            fragment.getChatMode() != ChatActivity.MODE_DEFAULT || isStories || isLiveComment ||
+                            isInScheduleMode() || editingMessageObject != null || effectId != sendEffect ||
+                            delegate != originalDelegate || delegate.getReplyToStory() != null ||
+                            replyingMessageObject != reply || (reply != null && reply.getId() != replyId) ||
+                            replyingTopMessage != replyTop || (replyTop != null && replyTop.getId() != replyTopId) ||
+                            replyingQuote != quote || (quote != null && (quote.outdated || quote.start != quoteStart ||
+                                quote.end != quoteEnd || quote.offset != quoteOffset || quote.length != quoteLength ||
+                                quote.message != quoteMessage || !TextUtils.equals(quote.text, quoteText) ||
+                                quote.task_id != quoteTask || quote.richOffset != quoteRichOffset ||
+                                !Arrays.equals(quote.option_id, quoteOption))) ||
+                            (document != null && (document.id != documentId || document.access_hash != documentHash)) ||
+                            (inline != null && (!TextUtils.equals(inline.id, resultId) || inline.query_id != queryId ||
+                                inline.document != document || inline.content != resultContent || bot.id != botId))) {
+                        return;
+                    }
+                    onConfirmed.run();
+                }).create();
+        modQuickMediaConfirmation = confirmation;
+        modQuickMediaItem = media;
+        confirmation.setOnDismissListener(dialog -> clearModQuickMediaConfirmation(confirmation));
+        Dialog shown = fragment.showDialog(confirmation, dialog -> clearModQuickMediaConfirmation(confirmation));
+        if (shown != confirmation || !confirmation.isShowing()) {
+            clearModQuickMediaConfirmation(confirmation);
+        }
+        return true;
     }
 
     protected boolean showConfirmAlert(Runnable onConfirmed) {
@@ -18399,6 +18537,10 @@ public class ChatActivityEnterView extends FrameLayout implements
             @Override
             public void onStickerSelected(View view, TLRPC.Document sticker, String query, Object parent, MessageObject.SendAnimationData sendAnimationData, boolean notify, int scheduleDate, int scheduleRepeatPeriod) {
                 if (isLiveComment) return;
+                if (confirmModQuickMediaTap(view, sticker, parent, false, notify, scheduleDate, scheduleRepeatPeriod,
+                        () -> onStickerSelected(null, sticker, query, parent, null, notify, scheduleDate, scheduleRepeatPeriod))) {
+                    return;
+                }
                 if (trendingStickersAlert != null) {
                     trendingStickersAlert.dismiss();
                     trendingStickersAlert = null;
@@ -18688,6 +18830,10 @@ public class ChatActivityEnterView extends FrameLayout implements
 
             @Override
             public void onGifSelected(View view, Object gif, String query, Object parent, boolean notify, int scheduleDate, int scheduleRepeatPeriod) {
+                if (confirmModQuickMediaTap(view, gif, parent, true, notify, scheduleDate, scheduleRepeatPeriod,
+                        () -> onGifSelected(null, gif, query, parent, notify, scheduleDate, scheduleRepeatPeriod))) {
+                    return;
+                }
                 onGifSelected(view, gif, query, parent, notify, scheduleDate, scheduleRepeatPeriod, null, false);
             }
 

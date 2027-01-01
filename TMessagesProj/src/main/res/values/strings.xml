@@ -12345,4 +12345,8 @@
     <string name="ModConfirmVoiceCall">Start a voice call?</string>
     <string name="ModConfirmVideoCall">Start a video call?</string>
     <string name="ModConfirmCallTo">Call %1$s?</string>
+    <string name="ModConfirmQuickMediaSend">Confirm Sticker and GIF Taps</string>
+    <string name="ModConfirmQuickMediaSendInfo">Ask before immediately sending a sticker or GIF from the chat keyboard. Preview menus, captions, scheduled and paid sends keep their existing controls.</string>
+    <string name="ModConfirmQuickSticker">Send this sticker?</string>
+    <string name="ModConfirmQuickGif">Send this GIF?</string>
 </resources>
