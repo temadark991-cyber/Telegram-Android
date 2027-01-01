@@ -189,7 +189,10 @@ jobs:
           test "$("$analyzer" manifest application-id "$work/compile-only.apk" 2>/dev/null)" = "$M33_FINAL_PACKAGE"
           test "$("$analyzer" manifest debuggable "$work/compile-only.apk" 2>/dev/null)" = "true"
           "$analyzer" manifest print "$work/compile-only.apk" >"$work/manifest.xml" 2>/dev/null
-          "$sdk_root/build-tools/36.0.0/aapt2" dump resources "$work/compile-only.apk" --no-values >"$work/resources.txt" 2>/dev/null
+          # AAPT2 36 gives the typed application attribute and exact resource
+          # table entry, whereas apkanalyzer can render it as @ref/0x....
+          "$sdk_root/build-tools/36.0.0/aapt2" dump xmltree "$work/compile-only.apk" --file AndroidManifest.xml >"$work/manifest-tree.txt" 2>/dev/null
+          "$sdk_root/build-tools/36.0.0/aapt2" dump resources "$work/compile-only.apk" >"$work/resources.txt" 2>/dev/null
           python3 - <<'PY'
           import os
           import sys
@@ -204,16 +207,68 @@ jobs:
               sys.exit("Wrong final package")
           if any(app.get(ns+x) != "false" for x in ("allowBackup", "restoreAnyVersion", "fullBackupContent")):
               sys.exit("Private isolation not enabled in packaged manifest")
+          # Read the actual binary manifest reference via pinned AAPT2's xmltree.
+          lines = (work / "manifest-tree.txt").read_text().splitlines()
+          applications = [(i, len(line) - len(line.lstrip()))
+                          for i, line in enumerate(lines)
+                          if re.match(r"^[ \t]*E: application(?:[ \t]|$)", line)]
+          if len(applications) != 1:
+              sys.exit("Expected exactly one binary manifest application element")
+          start, indent = applications[0]
+          attrs = []
+          for line in lines[start + 1:]:
+              if len(line) - len(line.lstrip()) <= indent or line.lstrip().startswith("E: "):
+                  break
+              if re.match(r"^[ \t]*A: (?:http://schemas.android.com/apk/res/android:|android:)dataExtractionRules\(", line):
+                  attrs.append(line)
+          if len(attrs) != 1:
+              sys.exit("Binary application extraction-rules attribute absent or ambiguous")
+          typed = re.fullmatch(
+              r"[ \t]*A: (?:http://schemas.android.com/apk/res/android:|android:)dataExtractionRules"
+              r"\(0x[0-9a-fA-F]{8}\)=@0x([0-9a-fA-F]{8})(?:[ \t]+.*)?",
+              attrs[0],
+          )
+          if not typed:
+              sys.exit("Binary extraction-rules attribute is not a typed resource reference")
+          resource_id = int(typed.group(1), 16)
+
+          # Cross-check the XML rendering against the actual resource ID. Latest
+          # apkanalyzer renders a reference as @ref/0x7f..., not @0x7f....
+          expected_name = "xml/private_mod_data_extraction_rules"
+          qualified_name = os.environ["M33_FINAL_PACKAGE"] + ":" + expected_name
           rules_ref = app.get(ns+"dataExtractionRules", "")
-          if rules_ref != "@xml/private_mod_data_extraction_rules":
-              match = re.fullmatch(r"@(?:0x)?([0-9a-fA-F]{8})", rules_ref)
-              rows = (work / "resources.txt").read_text().splitlines()
-              if not match or not any(
-                  re.search(r"\b0x" + match.group(1).lower() + r"\b", row.lower())
-                  and re.search(r"\bxml/private_mod_data_extraction_rules\b", row)
-                  for row in rows
-              ):
-                  sys.exit("Packaged extraction-rules resource reference not verified")
+          if rules_ref not in {"@" + expected_name, "@" + qualified_name}:
+              rendered = re.fullmatch(r"@(?:ref/)?(?:0x([0-9a-fA-F]{8})|([0-9]{1,10})|([0-9a-fA-F]{8}))", rules_ref)
+              if not rendered:
+                  sys.exit("Unrecognized apkanalyzer extraction-rules reference format")
+              rendered_id = int(rendered.group(1), 16) if rendered.group(1) else (int(rendered.group(2), 10) if rendered.group(2) else int(rendered.group(3), 16))
+              if rendered_id != resource_id:
+                  sys.exit("XML and binary extraction-rules references disagree")
+
+          # Resolve the exact referenced ID to its named resource and actual
+          # XML file path (including a possibly renamed packaged file path).
+          table = (work / "resources.txt").read_text()
+          records = list(re.finditer(r"^[ \t]*resource[ \t]+0x([0-9a-fA-F]{8})[ \t]+(\S+)[^\r\n]*$", table, re.M))
+          matches = [i for i, record in enumerate(records) if int(record.group(1), 16) == resource_id]
+          if len(matches) != 1:
+              sys.exit(f"Referenced extraction-rules ID 0x{resource_id:08x} absent or ambiguous in resource table")
+          index = matches[0]
+          record = records[index]
+          if record.group(2) not in {expected_name, qualified_name}:
+              sys.exit(f"Referenced extraction-rules ID 0x{resource_id:08x} does not name the reviewed XML")
+          end = records[index + 1].start() if index + 1 < len(records) else len(table)
+          section = table[record.end():end]
+          # Only the single default XML value is expected (no config variants,
+          # aliases, or arbitrary other values that could weaken backup rules).
+          value_lines = [line.strip() for line in section.splitlines() if re.match(r"^[ \t]*\(", line)]
+          if len(value_lines) != 1:
+              sys.exit("Unexpected extraction-rules resource configuration variants")
+          file_match = re.fullmatch(r"\(\)[ \t]+\(file\)[ \t]+(res/[A-Za-z0-9_./-]+\.xml)[ \t]+type=XML", value_lines[0])
+          if not file_match or ".." in file_match.group(1).split("/"):
+              sys.exit("Extraction-rules resource does not resolve to one safe packaged XML file")
+          rules_path = file_match.group(1)
+          (work / "rules-path.txt").write_text(rules_path)
+          print(f"Verified binary extraction-rules reference 0x{resource_id:08x} -> {expected_name} -> {rules_path}")
           if app.get(ns+"debuggable", "false") != "true":
               sys.exit("Expected compile-only debug variant")
           for tag, suffix in (("service", "AuthenticatorService"), ("service", "ContactsSyncAdapterService"),
@@ -227,10 +282,10 @@ jobs:
               sys.exit("Wrong Android contact profile intent MIME")
           print("Compile-only debug manifest private package, backup/extraction rules and Android contacts verified")
           PY
-          # Decode the compiled rules resource without emitting the resource table.
-          # The exact checked-in XML is hash-guarded; if AGP renames/obfuscates the
-          # resource in the first standalone build, fail closed and re-audit.
-          "$analyzer" resources xml --file /res/xml/private_mod_data_extraction_rules.xml "$work/compile-only.apk" >"$work/rules.xml" 2>/dev/null
+          # Decode the precise XML file resolved from the binary manifest's
+          # actual resource reference, never a hard-coded unrelated XML path.
+          rules_path="$(cat "$work/rules-path.txt")"
+          "$analyzer" resources xml --file "/$rules_path" "$work/compile-only.apk" >"$work/rules.xml" 2>/dev/null
           python3 - <<'PY'
           import os, sys
           import xml.etree.ElementTree as ET
@@ -239,10 +294,15 @@ jobs:
           rule = ET.parse(p).getroot()
           domains = {"root", "file", "database", "sharedpref", "external", "device_root",
                      "device_file", "device_database", "device_sharedpref"}
+          if rule.tag != "data-extraction-rules" or [node.tag for node in rule] != ["cloud-backup", "device-transfer"]:
+              sys.exit("Packaged extraction rules root/sections are invalid")
           for section in ("cloud-backup", "device-transfer"):
               node = rule.find(section)
-              if node is None or {e.get("domain") for e in node.findall("exclude") if e.get("path") == "./"} != domains or node.findall("include"):
-                  sys.exit("Packaged extraction rules do not exclude every domain")
+              children = list(node)
+              if (len(children) != len(domains)
+                      or any(e.tag != "exclude" or e.get("path") != "./" for e in children)
+                      or {e.get("domain") for e in children} != domains):
+                  sys.exit("Packaged extraction rules do not exactly exclude every domain")
           print("Packaged extraction-rules content verified")
           PY
           sha256sum "$work/compile-only.apk" | awk '{print "Compile-only APK SHA-256: " $1}'
