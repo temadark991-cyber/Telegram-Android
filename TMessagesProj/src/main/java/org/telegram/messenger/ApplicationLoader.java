@@ -169,13 +169,28 @@ public class ApplicationLoader extends Application {
         try {
             ApplicationInfo info = applicationContext.getApplicationInfo();
             File path = new File(info.dataDir, "files");
-            path.mkdirs();
-            return path;
+            if (!BuildConfig.PRIVATE_MOD || path.isAbsolute()) {
+                path.mkdirs();
+                if (!BuildConfig.PRIVATE_MOD || path.isDirectory()) {
+                    return path;
+                }
+            }
         } catch (Exception e) {
             FileLog.e(e);
         }
         if (BuildConfig.PRIVATE_MOD) {
-            return new File("/data/data/" + applicationContext.getPackageName() + "/files");
+            // Never guess a /data/data path: the current Android user or work profile owns this directory.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                File dataDir = applicationContext.getDataDir();
+                if (dataDir != null && dataDir.isAbsolute()) {
+                    File path = new File(dataDir, "files");
+                    path.mkdirs();
+                    if (path.isDirectory()) {
+                        return path;
+                    }
+                }
+            }
+            throw new IllegalStateException("Private app files directory unavailable");
         }
         return new File("/data/data/org.telegram.messenger/files");
     }
