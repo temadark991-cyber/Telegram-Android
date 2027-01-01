@@ -52,12 +52,19 @@ public class FilesMigrationService extends Service {
     }
 
     public static void start() {
+        if (BuildConfig.PRIVATE_MOD) {
+            return;
+        }
         Intent intent = new Intent(ApplicationLoader.applicationContext, FilesMigrationService.class);
         ApplicationLoader.applicationContext.startService(intent);
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (BuildConfig.PRIVATE_MOD) {
+            stopSelf(startId);
+            return START_NOT_STICKY;
+        }
         NotificationsController.checkOtherNotificationsChannel();
         Notification notification = new Notification.Builder(this, NotificationsController.OTHER_NOTIFICATIONS_CHANNEL)
                 .setContentTitle(LocaleController.getString(R.string.MigratingFiles))
@@ -88,6 +95,9 @@ public class FilesMigrationService extends Service {
     }
 
     public void migrateOldFolder() {
+        if (BuildConfig.PRIVATE_MOD) {
+            return;
+        }
         File path = Environment.getExternalStorageDirectory();
         if (Build.VERSION.SDK_INT >= 19 && !TextUtils.isEmpty(SharedConfig.storageCacheDir)) {
             ArrayList<File> dirs = AndroidUtilities.getRootDirs();
@@ -192,6 +202,10 @@ public class FilesMigrationService extends Service {
     }
 
     public static void checkBottomSheet(BaseFragment fragment) {
+        // A fresh mod must never inspect or migrate the official client's legacy folder.
+        if (BuildConfig.PRIVATE_MOD) {
+            return;
+        }
         SharedPreferences sharedPreferences = ApplicationLoader.applicationContext.getSharedPreferences("systemConfig", Context.MODE_PRIVATE);
         if (!Environment.isExternalStorageLegacy() || sharedPreferences.getBoolean("migration_to_scoped_storage_finished", false) || sharedPreferences.getInt("migration_to_scoped_storage_count", 0) >= 5 || wasShown || filesMigrationBottomSheet != null || isRunning) {
             return;

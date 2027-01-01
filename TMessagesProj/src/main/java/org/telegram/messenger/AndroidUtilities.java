@@ -3770,6 +3770,11 @@ public class AndroidUtilities {
         }
     }
 
+    /** Use a stable, package-specific folder for explicitly isolated mod builds. */
+    public static String getTelegramStorageFolderName() {
+        return BuildConfig.PRIVATE_MOD ? "Telegram-" + ApplicationLoader.applicationContext.getPackageName() : "Telegram";
+    }
+
     private static File getAlbumDir(boolean secretChat) {
         if (
             secretChat ||
@@ -3786,7 +3791,7 @@ public class AndroidUtilities {
         }
         File storageDir = null;
         if (Environment.MEDIA_MOUNTED.equals(Environment.getExternalStorageState())) {
-            storageDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "Telegram");
+            storageDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), getTelegramStorageFolderName());
             if (!storageDir.mkdirs()) {
                 if (!storageDir.exists()) {
                     if (BuildVars.LOGS_ENABLED) {

@@ -44,6 +44,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AccountInstance;
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.AnimationNotificationsLocker;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.BuildVars;
@@ -1033,6 +1034,12 @@ public class ChatAttachAlertDocumentLayout extends ChatAttachAlert.AttachAlertLa
             for (int a = 0; a < files.length; a++) {
                 File file = files[a];
                 if (file.isDirectory() && file.getName().equals("Telegram")) {
+                    if (!BuildConfig.PRIVATE_MOD) {
+                        checkDirectory(file);
+                    }
+                    continue;
+                }
+                if (BuildConfig.PRIVATE_MOD && file.isDirectory() && file.getName().equals(AndroidUtilities.getTelegramStorageFolderName())) {
                     checkDirectory(file);
                     continue;
                 }
@@ -1413,7 +1420,7 @@ public class ChatAttachAlertDocumentLayout extends ChatAttachAlert.AttachAlertLa
 
         ListItem fs;
         try {
-            File telegramPath = new File(ApplicationLoader.applicationContext.getExternalFilesDir(null), "Telegram");
+            File telegramPath = new File(ApplicationLoader.applicationContext.getExternalFilesDir(null), AndroidUtilities.getTelegramStorageFolderName());
             if (telegramPath.exists()) {
                 fs = new ListItem();
                 fs.title = "Telegram";
