@@ -12349,4 +12349,6 @@
     <string name="ModConfirmQuickMediaSendInfo">Ask before immediately sending a sticker or GIF from the chat keyboard. Preview menus, captions, scheduled and paid sends keep their existing controls.</string>
     <string name="ModConfirmQuickSticker">Send this sticker?</string>
     <string name="ModConfirmQuickGif">Send this GIF?</string>
+    <string name="ModHideMainStoryStrip">Hide stories strip in Chats</string>
+    <string name="ModHideMainStoryStripInfo">Hide only the stories strip at the top of the main chat list. Stories remain accessible from chat and profile avatars, the archive, and the story posting button.</string>
 </resources>

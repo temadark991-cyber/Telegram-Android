@@ -103,6 +103,7 @@ import org.telegram.messenger.AnimationNotificationsLocker;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.BirthdayController;
 import org.telegram.messenger.BotWebViewVibrationEffect;
+import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.ContactsController;
@@ -270,6 +271,7 @@ import org.telegram.ui.community.CommunityPendingRequestsActivity;
 import org.telegram.ui.community.CommunityUtils;
 import org.telegram.ui.community.cells.CommunityRequestsCell;
 import org.telegram.utils.glass.GlassEngine;
+import org.telegram.utils.settings.SharedSettings;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -344,6 +346,15 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     public boolean hasStories = false;
     public boolean hasOnlySlefStories = false;
     private boolean animateToHasStories = false;
+    private boolean modStoryStripHiddenApplied;
+    private boolean modStoryStripRefreshPending;
+    private boolean modStoryStripRefreshPosted;
+    private final Runnable modStoryStripRefresh = () -> {
+        modStoryStripRefreshPosted = false;
+        if (modStoryStripRefreshPending && canRefreshModStoryStrip()) {
+            updateStoriesVisibility(false);
+        }
+    };
     private float scrollYOffset;
     private boolean actionModeFullyShowed;
     private int actionModeAdditionalHeight;
@@ -944,6 +955,12 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
         @Override
         protected void dispatchDraw(Canvas canvas) {
+            // A retained split pane can become visible without onResume. Retry a dirty setting only
+            // when the existing story layout is ready; never run layout changes during a draw.
+            if (modStoryStripRefreshPending && !modStoryStripRefreshPosted && canRefreshModStoryStrip()) {
+                modStoryStripRefreshPosted = true;
+                AndroidUtilities.runOnUIThread(modStoryStripRefresh);
+            }
             glassEngine.invalidate();
             if (invalidateScrollY && (rightSlidingDialogContainer == null || !rightSlidingDialogContainer.hasFragment()) && progressToActionMode == 0) {
                 invalidateScrollY = false;
@@ -2828,6 +2845,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 if (communityId == 0 && (initialDialogsType == DIALOGS_TYPE_DEFAULT || initialDialogsType == DIALOGS_TYPE_FOLDER1 || initialDialogsType == DIALOGS_TYPE_FOLDER2)) {
                     observersGroup.addGlobal(NotificationCenter.modPerformanceOptimizationChanged);
                 }
+                if (isMainStoryStripScope()) {
+                    observersGroup.addGlobal(NotificationCenter.modStoryStripChanged);
+                }
                 observersGroup.addGlobal(NotificationCenter.closeSearchByActiveAction);
                 observersGroup.addGlobal(NotificationCenter.proxySettingsChanged);
                 observersGroup.add(NotificationCenter.filterSettingsUpdated);
@@ -3006,6 +3026,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public void onFragmentDestroy() {
+        modStoryStripRefreshPending = false;
+        modStoryStripRefreshPosted = false;
+        AndroidUtilities.cancelRunOnUIThread(modStoryStripRefresh);
         AndroidUtilities.cancelRunOnUIThread(resortAfterTopicsLoaded);
         endListViews();
         super.onFragmentDestroy();
@@ -5290,6 +5313,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         dialogStoriesCell.allowGlobalUpdates = false;
         dialogStoriesCell.setVisibility(View.GONE);
         animateToHasStories = false;
+        modStoryStripHiddenApplied = false;
         hasOnlySlefStories = false;
         hasStories = false;
 
@@ -7392,6 +7416,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     public void onBecomeFullyVisible() {
         super.onBecomeFullyVisible();
         invalidatePendingAvatarOptimizationRefresh();
+        if (modStoryStripRefreshPending && canRefreshModStoryStrip()) {
+            updateStoriesVisibility(false);
+        }
         if (isArchive()) {
             SharedPreferences preferences = MessagesController.getGlobalMainSettings();
             boolean showArchiveHint = preferences.getBoolean("archivehint", true);
@@ -10715,7 +10742,14 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     @SuppressWarnings("unchecked")
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
-        if (id == NotificationCenter.modPerformanceOptimizationChanged) {
+        if (id == NotificationCenter.modStoryStripChanged) {
+            modStoryStripRefreshPending = true;
+            if (canRefreshModStoryStrip()) {
+                updateStoriesVisibility(false);
+            } else if (fragmentView != null && fragmentView.isAttachedToWindow() && fragmentView.isShown()) {
+                fragmentView.invalidate();
+            }
+        } else if (id == NotificationCenter.modPerformanceOptimizationChanged) {
             if (viewPages != null) {
                 for (ViewPage page : viewPages) {
                     if (page != null && page.listView != null) {
@@ -12726,16 +12760,47 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         return true;
     }
 
+    private boolean isMainStoryStripScope() {
+        return BuildConfig.PRIVATE_MOD && !onlySelect && searchString == null &&
+                folderId == 0 && communityId == 0 && initialDialogsType == DIALOGS_TYPE_DEFAULT;
+    }
+
+    private boolean isStoriesVisibilityUpdateBlocked() {
+        return dialogStoriesCell == null || storiesVisibilityAnimator != null ||
+                rightSlidingDialogContainer != null && rightSlidingDialogContainer.hasFragment() ||
+                searchIsShowed || actionBar == null || actionBar.isActionModeShowed() || onlySelect;
+    }
+
+    private boolean canRefreshModStoryStrip() {
+        return isMainStoryStripScope() && fragmentView != null &&
+                fragmentView.isAttachedToWindow() && fragmentView.isShown() &&
+                !isStoriesVisibilityUpdateBlocked();
+    }
+
     public void updateStoriesVisibility(boolean animated) {
-        if (dialogStoriesCell == null || storiesVisibilityAnimator != null || rightSlidingDialogContainer != null && rightSlidingDialogContainer.hasFragment() || searchIsShowed || actionBar == null || actionBar.isActionModeShowed() || onlySelect) {
+        if (isStoriesVisibilityUpdateBlocked()) {
             return;
+        }
+        modStoryStripRefreshPending = false;
+        final boolean hideMainStoryStrip = isMainStoryStripScope() && SharedSettings.hideMainStoryStrip.get();
+        final boolean modStoryStripChanged = hideMainStoryStrip != modStoryStripHiddenApplied;
+        if (modStoryStripChanged) {
+            modStoryStripHiddenApplied = hideMainStoryStrip;
+            animated = false;
+            if (storiesVisibilityAnimator2 != null) {
+                storiesVisibilityAnimator2.cancel();
+                storiesVisibilityAnimator2 = null;
+            }
         }
         if (StoryRecorder.isVisible() || (getLastStoryViewer() != null && getLastStoryViewer().isFullyVisible())) {
             animated = false;
         }
         boolean onlySelfStories = !isArchive() && getStoriesController().hasOnlySelfStories();
         boolean newVisibility;
-        if (communityId != 0) {
+        if (hideMainStoryStrip) {
+            newVisibility = false;
+            onlySelfStories = false;
+        } else if (communityId != 0) {
             newVisibility = false;
         } else if (isArchive()) {
             newVisibility = !getStoriesController().getHiddenList().isEmpty();
@@ -12864,6 +12929,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             dialogStoriesCell.setVisibility((hasStories || hasOnlySlefStories) && !isInPreviewMode() ? View.VISIBLE : View.GONE);
             if (!newVisibility) {
                 setScrollY(0);
+                if (modStoryStripChanged) {
+                    // Same row-position compensation used by the normal animated removal.
+                    scrollAdditionalOffset = dp(DialogStoriesCell.HEIGHT_IN_DP);
+                }
             } else {
                 scrollAdditionalOffset = -dp(DialogStoriesCell.HEIGHT_IN_DP);
                 setScrollY(-getMaxScrollYOffset());

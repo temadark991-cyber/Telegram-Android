@@ -6,6 +6,7 @@ import android.content.Context;
 import android.view.View;
 
 import org.telegram.messenger.BuildConfig;
+import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
@@ -21,6 +22,7 @@ public class ModSettingsActivity extends UniversalFragment {
     private static final int ID_HIDE_OUTGOING_TYPING = 1;
     private static final int ID_CONFIRM_OUTGOING_CALL = 2;
     private static final int ID_CONFIRM_QUICK_MEDIA_SEND = 3;
+    private static final int ID_HIDE_MAIN_STORY_STRIP = 4;
 
     @Override
     public boolean onFragmentCreate() {
@@ -67,6 +69,8 @@ public class ModSettingsActivity extends UniversalFragment {
         items.add(UItem.asShadow(getString(R.string.ModConfirmOutgoingCallInfo)));
         items.add(UItem.asCheck(ID_CONFIRM_QUICK_MEDIA_SEND, getString(R.string.ModConfirmQuickMediaSend)).setChecked(SharedSettings.confirmQuickMediaSend.get()));
         items.add(UItem.asShadow(getString(R.string.ModConfirmQuickMediaSendInfo)));
+        items.add(UItem.asCheck(ID_HIDE_MAIN_STORY_STRIP, getString(R.string.ModHideMainStoryStrip)).setChecked(SharedSettings.hideMainStoryStrip.get()));
+        items.add(UItem.asShadow(getString(R.string.ModHideMainStoryStripInfo)));
     }
 
     @Override
@@ -83,6 +87,10 @@ public class ModSettingsActivity extends UniversalFragment {
                 break;
             case ID_CONFIRM_QUICK_MEDIA_SEND:
                 SharedSettings.confirmQuickMediaSend.toggle();
+                break;
+            case ID_HIDE_MAIN_STORY_STRIP:
+                SharedSettings.hideMainStoryStrip.toggle();
+                NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.modStoryStripChanged);
                 break;
             default:
                 return;
