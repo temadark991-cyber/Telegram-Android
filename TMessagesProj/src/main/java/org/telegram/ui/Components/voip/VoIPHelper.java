@@ -45,6 +45,7 @@ import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.SerializedData;
 import org.telegram.tlgen.*;
 import org.telegram.ui.AccountFrozenAlert;
+import org.telegram.ui.BubbleActivity;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
@@ -78,16 +79,89 @@ public class VoIPHelper {
 
 	private static final int VOIP_SUPPORT_ID = 4244000;
 
-	// These weak references are used only on the UI thread, never keeping an activity alive.
-	private static WeakReference<AlertDialog> pendingDirectCallConfirmation = new WeakReference<>(null);
-	private static WeakReference<Activity> pendingDirectCallActivity = new WeakReference<>(null);
+	// Reserved below LaunchActivity's dynamic permission request codes (5934+) and above WebView's 5000.
+	// Never reuse a code during this process: a late permission result cannot match a newer request.
+	private static final int PRIVATE_CALL_PERMISSION_FIRST = 5700;
+	private static final int PRIVATE_CALL_PERMISSION_LAST = 5899;
+	private static final long PRIVATE_CALL_PERMISSION_TIMEOUT = 120_000L;
+	private static int nextPrivateCallPermissionCode = PRIVATE_CALL_PERMISSION_FIRST;
 
-	public static void startCall(TLGen_User user, boolean videoCall, boolean canVideoCall, final Activity activity, TLGen_UserFull userFull, AccountInstance accountInstance) {
-		startCall(user, videoCall, canVideoCall, activity, userFull, accountInstance, false);
+	// UI-thread-only state. Targets are primitive IDs, activities and dialogs are weakly held.
+	private static WeakReference<AlertDialog> pendingDirectCallConfirmation = new WeakReference<>(null);
+	private static DirectCallTarget pendingDirectCallTarget;
+	private static PendingDirectCallPermission pendingDirectCallPermission;
+
+	private static final class DirectCallTarget {
+		final WeakReference<Activity> activity;
+		final int account;
+		final long accountUserId, userId;
+		final boolean videoCall, canVideoCall;
+
+		DirectCallTarget(Activity activity, AccountInstance accountInstance, TLGen_User user, boolean videoCall, boolean canVideoCall) {
+			this.activity = new WeakReference<>(activity);
+			account = accountInstance.getCurrentAccount();
+			accountUserId = accountInstance.getUserConfig().getClientUserId();
+			userId = user.id;
+			this.videoCall = videoCall;
+			this.canVideoCall = canVideoCall;
+		}
+
+		boolean isCurrentAccount() {
+			return userId > 0 && accountUserId != 0 && UserConfig.selectedAccount == account &&
+					UserConfig.getInstance(account).getClientUserId() == accountUserId;
+		}
+
+		boolean matches(DirectCallTarget other) {
+			return other != null && activity.get() == other.activity.get() && account == other.account &&
+					accountUserId == other.accountUserId && userId == other.userId &&
+					videoCall == other.videoCall && canVideoCall == other.canVideoCall;
+		}
 	}
 
-	private static void startCall(TLGen_User user, boolean videoCall, boolean canVideoCall, final Activity activity, TLGen_UserFull userFull, AccountInstance accountInstance, boolean confirmed) {
-		if (needsDirectCallConfirmation(user, confirmed) &&
+	private static final class PendingDirectCallPermission {
+		final WeakReference<Activity> activity;
+		final int requestCode;
+		final String[] permissions;
+		final long expiresAt = SystemClock.elapsedRealtime() + PRIVATE_CALL_PERMISSION_TIMEOUT;
+		final Runnable expire = () -> clearDirectCallPermission(this);
+		DirectCallTarget target;
+
+		PendingDirectCallPermission(Activity activity, int requestCode, String[] permissions, DirectCallTarget target) {
+			this.activity = new WeakReference<>(activity);
+			this.requestCode = requestCode;
+			this.permissions = permissions.clone();
+			this.target = target;
+		}
+	}
+
+	public static void startCall(TLGen_User user, boolean videoCall, boolean canVideoCall, final Activity activity, TLGen_UserFull userFull, AccountInstance accountInstance) {
+		invalidateDifferentPrivateCallTarget(activity, accountInstance, user, videoCall, canVideoCall);
+		startCall(user, videoCall, canVideoCall, activity, userFull, accountInstance, false, false);
+	}
+
+	private static void invalidateDifferentPrivateCallTarget(Activity activity, AccountInstance accountInstance,
+			TLGen_User user, boolean videoCall, boolean canVideoCall) {
+		if (!BuildConfig.PRIVATE_MOD || Looper.myLooper() != Looper.getMainLooper() || user == null ||
+				(pendingDirectCallTarget == null && pendingDirectCallPermission == null)) {
+			return;
+		}
+		DirectCallTarget target = activity != null && accountInstance != null ?
+				new DirectCallTarget(activity, accountInstance, user, videoCall, canVideoCall) : null;
+		boolean fresh = isPrivateFreshDirectCall(user, false);
+		if (pendingDirectCallTarget != null && (!fresh || target == null || !target.matches(pendingDirectCallTarget))) {
+			dismissDirectCallConfirmation();
+		}
+		if (pendingDirectCallPermission != null && (!fresh || target == null || !target.matches(pendingDirectCallPermission.target))) {
+			// Preserve only the in-flight request identity until its result, never the outdated target.
+			pendingDirectCallPermission.target = null;
+		}
+	}
+
+	private static void startCall(TLGen_User user, boolean videoCall, boolean canVideoCall, final Activity activity, TLGen_UserFull userFull, AccountInstance accountInstance, boolean confirmed, boolean fromPrivatePermissionResult) {
+		if ((confirmed || fromPrivatePermissionResult) && !isPrivateFreshDirectCall(user, false)) {
+			return;
+		}
+		if (isPrivateFreshDirectCall(user, confirmed || fromPrivatePermissionResult) &&
 				(Looper.myLooper() != Looper.getMainLooper() || !isCallActivityUsable(activity) || accountInstance == null ||
 						accountInstance.getCurrentAccount() != UserConfig.selectedAccount ||
 						accountInstance.getUserConfig().getClientUserId() == 0)) {
@@ -131,28 +205,39 @@ public class VoIPHelper {
 				permissions.add(Manifest.permission.CAMERA);
 			}
 			if (permissions.isEmpty()) {
-				confirmOrInitiateDirectCall(user, videoCall, canVideoCall, activity, userFull, accountInstance, confirmed);
-			} else {
+				confirmOrInitiateDirectCall(user, videoCall, canVideoCall, activity, userFull, accountInstance, confirmed, fromPrivatePermissionResult);
+			} else if (isPrivateFreshDirectCall(user, confirmed || fromPrivatePermissionResult)) {
+				if (fromPrivatePermissionResult) {
+					// Do not loop another request when the permission was revoked during the result.
+					permissionDenied(activity, null, videoCall ? 102 : 101);
+				} else {
+					requestPrivateDirectCallPermission(activity, permissions.toArray(new String[0]), user, videoCall, canVideoCall, accountInstance);
+				}
+			} else if (!confirmed && !fromPrivatePermissionResult) {
 				activity.requestPermissions(permissions.toArray(new String[0]), videoCall ? 102 : 101);
 			}
 		} else {
-			confirmOrInitiateDirectCall(user, videoCall, canVideoCall, activity, userFull, accountInstance, confirmed);
+			confirmOrInitiateDirectCall(user, videoCall, canVideoCall, activity, userFull, accountInstance, confirmed, fromPrivatePermissionResult);
 		}
 	}
 
+	private static boolean isPrivateFreshDirectCall(TLGen_User user, boolean previouslyAuthorized) {
+		return BuildConfig.PRIVATE_MOD && user != null &&
+				(previouslyAuthorized || SharedSettings.confirmOutgoingCall.get()) &&
+				VoIPService.getSharedInstance() == null && VoIPService.callIShouldHavePutIntoIntent == null;
+	}
+
 	private static boolean needsDirectCallConfirmation(TLGen_User user, boolean confirmed) {
-		return BuildConfig.PRIVATE_MOD && !confirmed && user != null &&
-				SharedSettings.confirmOutgoingCall.get() && VoIPService.getSharedInstance() == null &&
-				VoIPService.callIShouldHavePutIntoIntent == null;
+		return !confirmed && isPrivateFreshDirectCall(user, false);
 	}
 
 	private static boolean isCallActivityUsable(Activity activity) {
 		return activity != null && !activity.isFinishing() && !activity.isDestroyed() && !activity.isChangingConfigurations();
 	}
 
-	private static boolean isLiveCallActivity(Activity activity) {
+	private static boolean isLiveCallActivity(Activity activity, boolean allowPermissionTransition) {
 		ForegroundDetector foreground = ForegroundDetector.getInstance();
-		if (!isCallActivityUsable(activity) || (Build.VERSION.SDK_INT >= 26 && activity.isInPictureInPictureMode()) ||
+		if (!isCallActivityUsable(activity) || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity.isInPictureInPictureMode()) ||
 				activity.getWindow() == null || !activity.getWindow().getDecorView().isAttachedToWindow() ||
 				foreground == null || !foreground.isForeground()) {
 			return false;
@@ -160,48 +245,161 @@ public class VoIPHelper {
 		// Permission results may arrive before onResume; an attached, started activity is sufficient
 		// in that transition, but do not show a dialog over a different resumed activity.
 		Activity resumed = foreground.getForegroundActivity();
-		return resumed == activity || (resumed == null &&
+		return resumed == activity || (allowPermissionTransition && resumed == null &&
 				activity.getWindow().getDecorView().getWindowVisibility() == View.VISIBLE);
 	}
 
 	private static void clearDirectCallConfirmation(AlertDialog dialog) {
 		if (pendingDirectCallConfirmation.get() == dialog) {
 			pendingDirectCallConfirmation.clear();
-			pendingDirectCallActivity.clear();
+			pendingDirectCallTarget = null;
 		}
 	}
 
-	private static void confirmOrInitiateDirectCall(TLGen_User user, boolean videoCall, boolean canVideoCall, Activity activity,
-			TLGen_UserFull userFull, AccountInstance accountInstance, boolean confirmed) {
-		// Existing/pending calls keep their existing reopen/switch behaviour. Permission callbacks
-		// reach this method only after the required permissions have actually been granted.
-		if (!needsDirectCallConfirmation(user, confirmed)) {
-			initiateCall(user, null, null, videoCall, canVideoCall, false, null, activity, null, accountInstance);
-			return;
-		}
-		if (Looper.myLooper() != Looper.getMainLooper() || !isLiveCallActivity(activity) || accountInstance == null) {
-			return;
-		}
-		final int account = accountInstance.getCurrentAccount();
-		final long accountUserId = accountInstance.getUserConfig().getClientUserId();
-		if (account != UserConfig.selectedAccount || accountUserId == 0) {
-			return;
-		}
-
-		AlertDialog previous = pendingDirectCallConfirmation.get();
-		if (previous != null && previous.isShowing()) {
-			if (pendingDirectCallActivity.get() == activity) {
-				return;
-			}
-			clearDirectCallConfirmation(previous);
+	private static void dismissDirectCallConfirmation() {
+		AlertDialog dialog = pendingDirectCallConfirmation.get();
+		clearDirectCallConfirmation(dialog);
+		if (dialog != null && dialog.isShowing()) {
 			try {
-				previous.dismiss();
+				dialog.dismiss();
 			} catch (Exception e) {
 				FileLog.e(e);
 			}
 		}
+	}
 
-		final long userId = user.id;
+	private static void clearDirectCallPermission(PendingDirectCallPermission request) {
+		if (request != null && pendingDirectCallPermission == request) {
+			pendingDirectCallPermission = null;
+			request.target = null;
+			AndroidUtilities.cancelRunOnUIThread(request.expire);
+		}
+	}
+
+	public static void cancelPrivateCallRequests(Activity activity) {
+		if (!BuildConfig.PRIVATE_MOD) {
+			return;
+		}
+		if (pendingDirectCallPermission != null && pendingDirectCallPermission.activity.get() == activity) {
+			clearDirectCallPermission(pendingDirectCallPermission);
+		}
+		if (pendingDirectCallTarget != null && pendingDirectCallTarget.activity.get() == activity) {
+			dismissDirectCallConfirmation();
+		}
+	}
+
+	private static void requestPrivateDirectCallPermission(Activity activity, String[] permissions, TLGen_User user,
+			boolean videoCall, boolean canVideoCall, AccountInstance accountInstance) {
+		if (Looper.myLooper() != Looper.getMainLooper() || !isLiveCallActivity(activity, false) || accountInstance == null ||
+				!(activity instanceof LaunchActivity || activity instanceof BubbleActivity)) {
+			return;
+		}
+		DirectCallTarget target = new DirectCallTarget(activity, accountInstance, user, videoCall, canVideoCall);
+		if (!target.isCurrentAccount()) {
+			return;
+		}
+		dismissDirectCallConfirmation();
+		PendingDirectCallPermission previous = pendingDirectCallPermission;
+		if (previous != null) {
+			if (SystemClock.elapsedRealtime() >= previous.expiresAt || !isCallActivityUsable(previous.activity.get())) {
+				clearDirectCallPermission(previous);
+			} else {
+				// An OS permission dialog is already in flight. A different tap invalidates its
+				// target, never rebinds its grant to a different person or opens a second dialog.
+				if (!target.matches(previous.target)) {
+					previous.target = null;
+				}
+				return;
+			}
+		}
+		if (nextPrivateCallPermissionCode > PRIVATE_CALL_PERMISSION_LAST) {
+			permissionDenied(activity, null, videoCall ? 102 : 101);
+			return;
+		}
+		PendingDirectCallPermission request = new PendingDirectCallPermission(activity, nextPrivateCallPermissionCode++, permissions, target);
+		pendingDirectCallPermission = request;
+		AndroidUtilities.runOnUIThread(request.expire, PRIVATE_CALL_PERMISSION_TIMEOUT);
+		try {
+			activity.requestPermissions(request.permissions.clone(), request.requestCode);
+		} catch (Exception e) {
+			clearDirectCallPermission(request);
+			FileLog.e(e);
+		}
+	}
+
+	/** Consume reserved results before any navigation fragment or VoIP result fan-out. */
+	public static boolean onPrivateCallPermissionResult(Activity activity, int requestCode, String[] permissions, int[] grantResults) {
+		if (!BuildConfig.PRIVATE_MOD || requestCode < PRIVATE_CALL_PERMISSION_FIRST || requestCode > PRIVATE_CALL_PERMISSION_LAST) {
+			return false;
+		}
+		if (Looper.myLooper() != Looper.getMainLooper()) {
+			return true;
+		}
+		PendingDirectCallPermission request = pendingDirectCallPermission;
+		if (request == null || request.requestCode != requestCode || request.activity.get() != activity) {
+			return true;
+		}
+		DirectCallTarget target = request.target;
+		clearDirectCallPermission(request);
+		if (target == null || SystemClock.elapsedRealtime() >= request.expiresAt || !target.isCurrentAccount() ||
+				!isLiveCallActivity(activity, true) || !SharedSettings.confirmOutgoingCall.get() ||
+				VoIPService.getSharedInstance() != null || VoIPService.callIShouldHavePutIntoIntent != null ||
+				permissions == null || grantResults == null || grantResults.length != permissions.length ||
+				!Arrays.equals(request.permissions, permissions)) {
+			return true;
+		}
+		for (int result : grantResults) {
+			if (result != PackageManager.PERMISSION_GRANTED) {
+				permissionDenied(activity, null, target.videoCall ? 102 : 101);
+				return true;
+			}
+		}
+		if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ||
+				(target.videoCall && activity.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)) {
+			permissionDenied(activity, null, target.videoCall ? 102 : 101);
+			return true;
+		}
+		AccountInstance accountInstance = AccountInstance.getInstance(target.account);
+		TLGen_User user = accountInstance.getMessagesController().getUser(target.userId);
+		if (user != null && user.id == target.userId) {
+			startCall(user, target.videoCall, target.canVideoCall, activity,
+					accountInstance.getMessagesController().getUserFull(target.userId), accountInstance, false, true);
+		}
+		return true;
+	}
+
+	private static void confirmOrInitiateDirectCall(TLGen_User user, boolean videoCall, boolean canVideoCall, Activity activity,
+			TLGen_UserFull userFull, AccountInstance accountInstance, boolean confirmed, boolean fromPrivatePermissionResult) {
+		// Existing/pending calls keep their existing reopen/switch behaviour. Permission callbacks
+		// reach this method only after the required permissions have actually been granted.
+		if (!needsDirectCallConfirmation(user, confirmed)) {
+			// A previously bound grant or confirmation must never fall back to an unconfirmed
+			// new call or act on a different call that appeared meanwhile.
+			if (!fromPrivatePermissionResult && (!confirmed || isPrivateFreshDirectCall(user, false))) {
+				initiateCall(user, null, null, videoCall, canVideoCall, false, null, activity, null, accountInstance);
+			}
+			return;
+		}
+		if (Looper.myLooper() != Looper.getMainLooper() || !isLiveCallActivity(activity, fromPrivatePermissionResult) || accountInstance == null) {
+			return;
+		}
+		DirectCallTarget target = new DirectCallTarget(activity, accountInstance, user, videoCall, canVideoCall);
+		if (!target.isCurrentAccount()) {
+			return;
+		}
+		if (pendingDirectCallPermission != null) {
+			clearDirectCallPermission(pendingDirectCallPermission);
+		}
+
+		AlertDialog previous = pendingDirectCallConfirmation.get();
+		if (previous != null && previous.isShowing()) {
+			if (target.matches(pendingDirectCallTarget)) {
+				return;
+			}
+			dismissDirectCallConfirmation();
+		}
+
+		final long userId = target.userId;
 		String name = ContactsController.formatName(user);
 		if (TextUtils.isEmpty(name)) {
 			name = LocaleController.getString(R.string.HiddenName);
@@ -212,12 +410,11 @@ public class VoIPHelper {
 				.setNegativeButton(LocaleController.getString(R.string.Cancel), null)
 				.setPositiveButton(LocaleController.getString(videoCall ? R.string.VideoCall : R.string.Call), (dialog, which) -> {
 					// A stale, dismissed or already confirmed dialog can never start a call.
-					if (pendingDirectCallConfirmation.get() != dialog) {
+					if (pendingDirectCallConfirmation.get() != dialog || pendingDirectCallTarget != target) {
 						return;
 					}
 					clearDirectCallConfirmation(dialog);
-					if (!isLiveCallActivity(activity) || UserConfig.selectedAccount != account ||
-							accountInstance.getUserConfig().getClientUserId() != accountUserId ||
+					if (!isLiveCallActivity(activity, false) || !target.isCurrentAccount() ||
 							VoIPService.getSharedInstance() != null || VoIPService.callIShouldHavePutIntoIntent != null) {
 						return;
 					}
@@ -231,13 +428,13 @@ public class VoIPHelper {
 					TLGen_UserFull currentUserFull = accountInstance.getMessagesController().getUserFull(userId);
 					// Re-run the ordinary privacy, connection and permission checks with a one-shot confirmation.
 					startCall(currentUser, videoCall, canVideoCall, activity,
-							currentUserFull != null ? currentUserFull : userFull, accountInstance, true);
+							currentUserFull != null ? currentUserFull : userFull, accountInstance, true, false);
 				})
 				.create();
 		confirmation.setCanceledOnTouchOutside(true);
 		confirmation.setOnDismissListener(dialog -> clearDirectCallConfirmation(confirmation));
 		pendingDirectCallConfirmation = new WeakReference<>(confirmation);
-		pendingDirectCallActivity = new WeakReference<>(activity);
+		pendingDirectCallTarget = target;
 		try {
 			confirmation.show();
 		} catch (Exception e) {

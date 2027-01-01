@@ -34,6 +34,7 @@ import org.telegram.ui.ActionBar.INavigationLayout;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.ActivityWindowEmptyBackgroundDrawable;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.voip.VoIPHelper;
 import org.telegram.ui.Components.PasscodeView;
 import org.telegram.ui.Components.ThemeEditorView;
 
@@ -225,6 +226,7 @@ public class BubbleActivity extends BasePermissionsActivity implements INavigati
 
     @Override
     protected void onDestroy() {
+        VoIPHelper.cancelPrivateCallRequests(this);
         super.onDestroy();
         if (currentAccount != -1) {
             AccountInstance.getInstance(currentAccount).getNotificationsController().setOpenedInBubble(dialogId, false);
@@ -250,6 +252,7 @@ public class BubbleActivity extends BasePermissionsActivity implements INavigati
     @Override
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (VoIPHelper.onPrivateCallPermissionResult(this, requestCode, permissions, grantResults)) return;
         if (!checkPermissionsResult(requestCode, permissions, grantResults)) return;
 
         if (!actionBarLayout.getFragmentStack().isEmpty()) {

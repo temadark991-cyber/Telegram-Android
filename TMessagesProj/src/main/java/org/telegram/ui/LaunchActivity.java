@@ -7028,6 +7028,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (VoIPHelper.onPrivateCallPermissionResult(this, requestCode, permissions, grantResults)) return;
         if (requestCode == REQUEST_CODE_SIM_NUMBER) {
             if (simBindPermissionAccount >= 0) {
                 SimBindController.getInstance(simBindPermissionAccount).onPermissionResult(grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED);
@@ -7279,6 +7280,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     @Override
     protected void onDestroy() {
+        VoIPHelper.cancelPrivateCallRequests(this);
         performanceTestForeground = false;
         stopPerformanceTest();
         performanceTestSession = null;
