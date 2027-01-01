@@ -290,6 +290,6 @@
     <string name="ModDisableDoubleTapReactions">Отключить реакции двойным тапом</string>
     <string name="ModDisableDoubleTapReactionsInfo">Не ставить реакции двойным нажатием на сообщение. Через обычное меню реакции по-прежнему доступны.</string>
     <string name="ModMaskOwnPhoneNumber">Скрывать свой номер телефона</string>
-    <string name="ModMaskOwnPhoneNumberInfo">Скрывать свой номер в шапке настроек и строках номера в своём профиле. Номер может отображаться при проверке или смене номера. Настройки приватности Telegram не меняются.</string>
+    <string name="ModMaskOwnPhoneNumberInfo">Скрывать свой номер в шапках настроек и своего профиля, а также в строках номера профиля. Номер может отображаться в напоминаниях о проверке, при проверке или смене номера. Настройки приватности Telegram не меняются.</string>
     <string name="ModOwnPhoneNumberMasked">Номер скрыт</string>
 </resources>

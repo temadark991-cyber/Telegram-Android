@@ -221,6 +221,7 @@ import org.telegram.ui.Cells.UserCell;
 import org.telegram.ui.Dictation.DictationAsr;
 import org.telegram.ui.Dictation.SpeechSettingsActivity;
 import org.telegram.ui.Components.AlertsCreator;
+import org.telegram.ui.Components.ModOwnPhoneDisplay;
 import org.telegram.ui.Components.AnimatedColor;
 import org.telegram.ui.Components.AnimatedEmojiDrawable;
 import org.telegram.ui.Components.AnimatedEmojiSpan;
@@ -9564,18 +9565,43 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 user != null && user.id != 0 && userId == user.id && user.id == getUserConfig().getClientUserId();
     }
 
+    private void refreshOwnPhoneMaskTitle() {
+        TLGen_User user = getMessagesController().getUser(userId);
+        if (user == null || user.id != userId || nameTextView == null) {
+            return;
+        }
+        CharSequence oldTitle = nameTextView.getText();
+        CharSequence title = ModOwnPhoneDisplay.getUserName(user, getUserConfig().getClientUserId());
+        try {
+            title = Emoji.replaceEmoji(title, nameTextView.getPaint().getFontMetricsInt(), false);
+        } catch (Exception ignore) {
+        }
+        nameTextView.setText(title);
+        if (simpleActionBar != null) {
+            simpleActionBar.setTitle(title);
+        }
+        // Do not replace another fragment's activity title (e.g. settings open in a split pane).
+        Activity activity = getParentActivity();
+        if (activity != null && !TextUtils.equals(oldTitle, title) && TextUtils.equals(activity.getTitle(), oldTitle)) {
+            setParentActivityTitle(title);
+        }
+    }
+
     @SuppressWarnings("unchecked")
     @Override
     public void didReceivedNotification(int id, int account, final Object... args) {
         if (id == NotificationCenter.modOwnPhoneMaskChanged) {
-            if (BuildConfig.PRIVATE_MOD && userId != 0 && userId == getUserConfig().getClientUserId() && listAdapter != null) {
-                // Invalidate only these rows, including cached holders in a retained tablet pane.
-                // A payload allows the current holder to be reused without a remove/add animation.
-                if (phoneRow >= 0 && phoneRow < listAdapter.getItemCount()) {
-                    listAdapter.notifyItemChanged(phoneRow, Boolean.TRUE);
-                }
-                if (numberRow >= 0 && numberRow < listAdapter.getItemCount()) {
-                    listAdapter.notifyItemChanged(numberRow, Boolean.TRUE);
+            if (BuildConfig.PRIVATE_MOD && userId != 0 && userId == getUserConfig().getClientUserId()) {
+                refreshOwnPhoneMaskTitle();
+                if (listAdapter != null) {
+                    // Invalidate only these rows, including cached holders in a retained tablet pane.
+                    // A payload allows the current holder to be reused without a remove/add animation.
+                    if (phoneRow >= 0 && phoneRow < listAdapter.getItemCount()) {
+                        listAdapter.notifyItemChanged(phoneRow, Boolean.TRUE);
+                    }
+                    if (numberRow >= 0 && numberRow < listAdapter.getItemCount()) {
+                        listAdapter.notifyItemChanged(numberRow, Boolean.TRUE);
+                    }
                 }
             }
         } else if (id == NotificationCenter.uploadStoryEnd || id == NotificationCenter.chatWasBoostedByUser) {
@@ -12152,7 +12178,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 getFileLoader().loadFile(imageLocation, user, null, FileLoader.PRIORITY_LOW, 1);
             }
 
-            CharSequence newString = UserObject.getUserName(user);
+            CharSequence newString = ModOwnPhoneDisplay.getUserName(user, getUserConfig().getClientUserId());
             String newString2;
             boolean hiddenStatusButton = false;
             if (user.id == getUserConfig().getClientUserId()) {

@@ -12354,6 +12354,6 @@
     <string name="ModDisableDoubleTapReactions">Disable double-tap reactions</string>
     <string name="ModDisableDoubleTapReactionsInfo">Prevent reactions when double-tapping messages. You can still add any reaction from the usual reaction controls.</string>
     <string name="ModMaskOwnPhoneNumber">Mask my phone number</string>
-    <string name="ModMaskOwnPhoneNumberInfo">Hide your own number in the Settings header and profile phone rows. The number can still be shown for account verification or change. This does not change Telegram phone number privacy settings.</string>
+    <string name="ModMaskOwnPhoneNumberInfo">Hide your own number in Settings and profile headers and in profile phone rows. The number can still be shown in account verification reminders, verification, or change screens. This does not change Telegram phone number privacy settings.</string>
     <string name="ModOwnPhoneNumberMasked">Number hidden</string>
 </resources>

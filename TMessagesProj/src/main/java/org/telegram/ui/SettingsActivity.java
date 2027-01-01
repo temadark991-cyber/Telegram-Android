@@ -129,6 +129,7 @@ import org.telegram.ui.Components.SizeNotifierFrameLayout;
 import org.telegram.ui.Components.TextHelper;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
+import org.telegram.ui.Components.ModOwnPhoneDisplay;
 import org.telegram.ui.Components.UniversalRecyclerView;
 import org.telegram.utils.glass.source.GlassSourceRenderNode;
 import org.telegram.utils.settings.SharedSettings;
@@ -519,7 +520,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
         if (id == NotificationCenter.modOwnPhoneMaskChanged) {
-            updatePhoneSubtitle(getUserConfig().getCurrentUser());
+            updatePhoneHeader(getUserConfig().getCurrentUser());
         } else if (id == NotificationCenter.starBalanceUpdated) {
             setInfo();
             if (listView != null) {
@@ -551,12 +552,14 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
 
         avatarDrawable.setInfo(user);
         avatarView.setForUserOrChat(user, avatarDrawable);
-        titleView.setText(UserObject.getUserName(user));
-        updatePhoneSubtitle(user);
+        updatePhoneHeader(user);
         versionView.setText(getVersionName());
     }
 
-    private void updatePhoneSubtitle(TLGen_User user) {
+    private void updatePhoneHeader(TLGen_User user) {
+        if (titleView != null) {
+            titleView.setText(ModOwnPhoneDisplay.getUserName(user, getUserConfig().getClientUserId()));
+        }
         if (subtitleView == null) return;
         modOwnPhoneMaskApplied = BuildConfig.PRIVATE_MOD && SharedSettings.maskOwnPhoneNumber.get();
         final StringBuilder sb = new StringBuilder();
@@ -644,7 +647,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
     public void onResume() {
         super.onResume();
         if (BuildConfig.PRIVATE_MOD && modOwnPhoneMaskApplied != SharedSettings.maskOwnPhoneNumber.get()) {
-            updatePhoneSubtitle(getUserConfig().getCurrentUser());
+            updatePhoneHeader(getUserConfig().getCurrentUser());
         }
         GramWalletStaking.getInstance(currentAccount).load(false);
         if (listView.adapter != null) {
