@@ -292,12 +292,18 @@ jobs:
             m=re.fullmatch(r'(:[A-Za-z0-9_:.\[\],-]+)\s+SKIPPED',line.strip())
             if m: records.append(m.group(1))
         print('Native-only dry-run tasks:',len(records))
-        for task in records[:36]: print(task)
+        for task in records[:120]: print(task)
+        if len(records)>120 or len(records)!=len(set(records)): sys.exit('Unexpected/duplicate native task graph entries')
         if records.count(':TMessagesProj:externalNativeBuildStandalone')!=1: sys.exit('Expected native standalone task absent')
         if not any(re.fullmatch(r':TMessagesProj:configureCMakeRelWithDebInfo\[arm64-v8a\](?:-\d+)?',x) for x in records): sys.exit('Expected ARM64 standalone CMake configure task absent')
         if not any(re.fullmatch(r':TMessagesProj:buildCMakeRelWithDebInfo\[arm64-v8a\]\[(?:tmessages\.49,twidget|twidget,tmessages\.49)\](?:-\d+)?',x) for x in records): sys.exit('Expected ARM64 standalone CMake target tasks absent')
         for task in records:
-            if not re.fullmatch(r':TMessagesProj:(?:preBuild|preStandaloneBuild|generateJsonModelStandalone|externalNativeBuildStandalone|configureCMakeRelWithDebInfo\[arm64-v8a\](?:-\d+)?|buildCMakeRelWithDebInfo\[arm64-v8a\]\[(?:tmessages\.49,twidget|twidget,tmessages\.49)\](?:-\d+)?)',task): sys.exit('Unexpected nonnative or wrong-ABI task: '+task)
+            # AGP's externalNativeBuildStandalone variant aggregator has project-only
+            # JNI merge/copy dependencies in pinned media3 and the two library modules.
+            # Run 53132935294 observed these exact task families and the native task set.
+            own=re.fullmatch(r':TMessagesProj:(?:checkVisibility|preBuild|preStandaloneBuild|generateJsonModelStandalone|externalNativeBuildStandalone|configureCMakeRelWithDebInfo\[arm64-v8a\](?:-\d+)?|buildCMakeRelWithDebInfo\[arm64-v8a\]\[(?:tmessages\.49,twidget|twidget,tmessages\.49)\](?:-\d+)?)',task)
+            dep=re.fullmatch(r'(?::media:lib-[A-Za-z0-9-]+|:TMessagesProj_Modules:(?:jlatexmath|webrtc)):(?:preBuild|preReleaseBuild|mergeReleaseJniLibFolders|mergeReleaseNativeLibs|copyReleaseJniLibsProjectOnly)',task)
+            if not (own or dep): sys.exit('Unexpected nonnative or wrong-ABI task: '+task)
         print('Exact native graph only; no Java/dex/R8/sign/package')
         PY
         ./gradlew "${opts[@]}" :TMessagesProj:externalNativeBuildStandalone >"$work/native.log" 2>&1 || { echo "Native standalone build failed (raw log withheld)"; exit 1; }
