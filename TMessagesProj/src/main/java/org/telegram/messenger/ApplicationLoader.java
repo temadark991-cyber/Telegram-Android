@@ -174,6 +174,9 @@ public class ApplicationLoader extends Application {
         } catch (Exception e) {
             FileLog.e(e);
         }
+        if (BuildConfig.PRIVATE_MOD) {
+            return new File("/data/data/" + applicationContext.getPackageName() + "/files");
+        }
         return new File("/data/data/org.telegram.messenger/files");
     }
 

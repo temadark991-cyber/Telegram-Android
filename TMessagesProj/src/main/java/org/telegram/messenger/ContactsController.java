@@ -389,6 +389,13 @@ public class ContactsController extends BaseController {
     public void checkAppAccount() {
         systemAccount = null;
         Utilities.globalQueue.postRunnable(() -> {
+            if (BuildConfig.PRIVATE_MOD) {
+                // Keep Telegram's own cloud contacts, without owning Android system accounts.
+                if (getUserConfig().isClientActivated()) {
+                    readContacts();
+                }
+                return;
+            }
             AccountManager am = AccountManager.get(ApplicationLoader.applicationContext);
             try {
                 Account[] accounts = am.getAccountsByType("org.telegram.messenger");
@@ -436,6 +443,9 @@ public class ContactsController extends BaseController {
     public void deleteUnknownAppAccounts() {
         try {
             systemAccount = null;
+            if (BuildConfig.PRIVATE_MOD) {
+                return;
+            }
             AccountManager am = AccountManager.get(ApplicationLoader.applicationContext);
             Account[] accounts = am.getAccountsByType("org.telegram.messenger");
             for (int a = 0; a < accounts.length; a++) {
@@ -511,30 +521,34 @@ public class ContactsController extends BaseController {
                 contactsBookLoaded = false;
                 lastContactsVersions = "";
                 AndroidUtilities.runOnUIThread(() -> {
-                    AccountManager am = AccountManager.get(ApplicationLoader.applicationContext);
-                    try {
-                        Account[] accounts = am.getAccountsByType("org.telegram.messenger");
+                    if (BuildConfig.PRIVATE_MOD) {
                         systemAccount = null;
-                        for (int a = 0; a < accounts.length; a++) {
-                            Account acc = accounts[a];
-                            for (int b = 0; b < UserConfig.MAX_ACCOUNT_COUNT; b++) {
-                                TLGen_User user = UserConfig.getInstance(b).getCurrentUser();
-                                if (user != null) {
-                                    if (acc.name.equals("" + user.id)) {
-                                        am.removeAccount(acc, null, null);
-                                        break;
+                    } else {
+                        AccountManager am = AccountManager.get(ApplicationLoader.applicationContext);
+                        try {
+                            Account[] accounts = am.getAccountsByType("org.telegram.messenger");
+                            systemAccount = null;
+                            for (int a = 0; a < accounts.length; a++) {
+                                Account acc = accounts[a];
+                                for (int b = 0; b < UserConfig.MAX_ACCOUNT_COUNT; b++) {
+                                    TLGen_User user = UserConfig.getInstance(b).getCurrentUser();
+                                    if (user != null) {
+                                        if (acc.name.equals("" + user.id)) {
+                                            am.removeAccount(acc, null, null);
+                                            break;
+                                        }
                                     }
                                 }
                             }
+                        } catch (Throwable ignore) {
+
                         }
-                    } catch (Throwable ignore) {
+                        try {
+                            systemAccount = new Account("" + getUserConfig().getClientUserId(), "org.telegram.messenger");
+                            am.addAccountExplicitly(systemAccount, "", null);
+                        } catch (Exception ignore) {
 
-                    }
-                    try {
-                        systemAccount = new Account("" + getUserConfig().getClientUserId(), "org.telegram.messenger");
-                        am.addAccountExplicitly(systemAccount, "", null);
-                    } catch (Exception ignore) {
-
+                        }
                     }
                     getMessagesStorage().putCachedPhoneBook(new HashMap<>(), false, true);
                     getMessagesStorage().putContacts(new ArrayList<>(), true);
@@ -569,6 +583,9 @@ public class ContactsController extends BaseController {
     }
 
     private boolean checkContactsInternal() {
+        if (BuildConfig.PRIVATE_MOD && !getUserConfig().syncContacts) {
+            return false;
+        }
         boolean reload = false;
         try {
             if (!hasContactsPermission()) {
@@ -2016,6 +2033,9 @@ public class ContactsController extends BaseController {
     }
 
     private void performWriteContactsToPhoneBookInternal(ArrayList<TLGen_Contact> contactsArray) {
+        if (BuildConfig.PRIVATE_MOD) {
+            return;
+        }
         Cursor cursor = null;
         long time = System.currentTimeMillis();
         try {
@@ -2293,7 +2313,7 @@ public class ContactsController extends BaseController {
     }
 
     public long addContactToPhoneBook(TLGen_User user, boolean check) {
-        if (systemAccount == null || user == null) {
+        if (BuildConfig.PRIVATE_MOD || systemAccount == null || user == null) {
             return -1;
         }
         if (!hasContactsWritePermission()) {
@@ -2331,7 +2351,7 @@ public class ContactsController extends BaseController {
     }
 
     private void applyContactToPhoneBook(ArrayList<ContentProviderOperation> query, TLGen_User user) {
-        if (user == null) {
+        if (BuildConfig.PRIVATE_MOD || user == null) {
             return;
         }
         int rawContactId = query.size();
@@ -2380,7 +2400,7 @@ public class ContactsController extends BaseController {
     }
 
     private void deleteContactFromPhoneBook(long uid) {
-        if (!hasContactsPermission()) {
+        if (BuildConfig.PRIVATE_MOD || !hasContactsPermission()) {
             return;
         }
         synchronized (observerLock) {
@@ -2399,7 +2419,7 @@ public class ContactsController extends BaseController {
     }
 
     protected void markAsContacted(final String contactId) {
-        if (contactId == null) {
+        if (BuildConfig.PRIVATE_MOD || contactId == null) {
             return;
         }
         Utilities.phoneBookQueue.postRunnable(() -> {
@@ -2948,7 +2968,7 @@ public class ContactsController extends BaseController {
     }
 
     public void createOrUpdateConnectionServiceContact(long id, String firstName, String lastName) {
-        if (!hasContactsPermission()) {
+        if (BuildConfig.PRIVATE_MOD || !hasContactsPermission()) {
             return;
         }
         try {
@@ -3040,7 +3060,7 @@ public class ContactsController extends BaseController {
     }
 
     public void deleteConnectionServiceContact() {
-        if (!hasContactsPermission())
+        if (BuildConfig.PRIVATE_MOD || !hasContactsPermission())
             return;
         try {
             ContentResolver resolver = ApplicationLoader.applicationContext.getContentResolver();

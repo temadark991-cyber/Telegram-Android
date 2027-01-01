@@ -172,7 +172,9 @@ android {
         manifestPlaceholders.putAll([
             modAllowBackup: privateMod == "true" ? "false" : "true",
             modFullBackupContent: privateMod == "true" ? "false" : "true",
-            modDataExtractionRules: privateMod == "true" ? "@xml/private_mod_data_extraction_rules" : "@null"
+            modDataExtractionRules: privateMod == "true" ? "@xml/private_mod_data_extraction_rules" : "@null",
+            modSystemContactsEnabled: privateMod == "true" ? "false" : "true",
+            modContactProfileMime: privateMod == "true" ? "vnd.android.cursor.item/vnd.dev.temadark.m33messenger.android.disabled.profile" : "vnd.android.cursor.item/vnd.org.telegram.messenger.android.profile"
         ])
 
         vectorDrawables.generatedDensities = ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi']

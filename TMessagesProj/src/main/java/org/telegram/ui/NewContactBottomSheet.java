@@ -60,6 +60,7 @@ import androidx.core.app.ActivityCompat;
 import org.telegram.PhoneFormat.PhoneFormat;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.Emoji;
@@ -1332,6 +1333,9 @@ public class NewContactBottomSheet extends BottomSheet implements AdapterView.On
         String notes,
         AccountInfo into
     ) {
+        if (BuildConfig.PRIVATE_MOD && into != null && isOfficialTelegramAccountType(into.type)) {
+            return false;
+        }
         final ArrayList<ContentProviderOperation> ops = new ArrayList<>();
         int rawContactIndex = 0;
 
@@ -1390,8 +1394,16 @@ public class NewContactBottomSheet extends BottomSheet implements AdapterView.On
         }
     }
 
+    private static boolean isOfficialTelegramAccountType(String type) {
+        return type != null && (type.equals("org.telegram.messenger") || type.startsWith("org.telegram.messenger.") || type.equals("org.telegram.account"));
+    }
+
     public static ArrayList<AccountInfo> getAllAccounts(Context context) {
         final ArrayList<AccountInfo> accountList = new ArrayList<>();
+        if (BuildConfig.PRIVATE_MOD) {
+            // The private build does not own or enumerate Android AccountManager accounts.
+            return accountList;
+        }
         final AccountManager accountManager = AccountManager.get(context);
         final Account[] accounts = accountManager.getAccounts();
         for (Account account : accounts) {

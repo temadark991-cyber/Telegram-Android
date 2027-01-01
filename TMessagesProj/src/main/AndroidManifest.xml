@@ -260,7 +260,7 @@
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
-                <data android:mimeType="vnd.android.cursor.item/vnd.org.telegram.messenger.android.profile"/>
+                <data android:mimeType="${modContactProfileMime}"/>
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>
@@ -312,7 +312,8 @@
             android:name="org.telegram.ui.CallsActivity"
             android:targetActivity="org.telegram.ui.LaunchActivity"
             android:permission="android.permission.CALL_PHONE"
-            android:exported="true">
+            android:enabled="${modSystemContactsEnabled}"
+            android:exported="${modSystemContactsEnabled}">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
@@ -483,7 +484,8 @@
 
         <service
             android:name=".AuthenticatorService"
-            android:exported="true"
+            android:enabled="${modSystemContactsEnabled}"
+            android:exported="${modSystemContactsEnabled}"
             android:foregroundServiceType="dataSync"
         >
             <intent-filter>
@@ -495,7 +497,8 @@
 
         <service
             android:name=".ContactsSyncAdapterService"
-            android:exported="true"
+            android:enabled="${modSystemContactsEnabled}"
+            android:exported="${modSystemContactsEnabled}"
             android:foregroundServiceType="dataSync"
         >
             <intent-filter>
