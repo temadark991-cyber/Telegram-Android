@@ -12586,6 +12586,16 @@ public class ChatActivityEnterView extends FrameLayout implements
                 foreground != null && foreground.getForegroundActivity() == activity;
     }
 
+    private static boolean quickMediaDestinationHasPaidPrice(int account, long dialogId) {
+        // Match AlertsCreator's effective Stars price, not whether its optional alert is suppressed.
+        MessagesController controller = MessagesController.getInstance(account);
+        long price = controller.getSendPaidMessagesStars(dialogId);
+        if (price <= 0 && dialogId > 0) {
+            price = DialogObject.getMessagesStarsPrice(controller.isUserContactBlocked(dialogId));
+        }
+        return price != 0;
+    }
+
     /** Only immediate keyboard taps ask; a preview/send menu, editor, scheduled or paid send retains its own flow. */
     private boolean confirmModQuickMediaTap(View origin, Object media, Object parent, boolean gif, boolean notify,
             int scheduleDate, int scheduleRepeatPeriod, Runnable onConfirmed) {
@@ -12595,7 +12605,7 @@ public class ChatActivityEnterView extends FrameLayout implements
                 parentFragment == null || parentFragment.getChatMode() != ChatActivity.MODE_DEFAULT ||
                 parentFragment.isInPreviewMode() || delegate == null || delegate.getReplyToStory() != null ||
                 slowModeTimer > 0 || (replyingQuote != null && replyingQuote.outdated) ||
-                AlertsCreator.needsPaidMessageAlert(currentAccount, dialog_id)) {
+                getSendMessageSuggestionParams() != null || quickMediaDestinationHasPaidPrice(currentAccount, dialog_id)) {
             return false;
         }
         final TLGen_BotInlineResult inline = gif && media instanceof TLGen_BotInlineResult ? (TLGen_BotInlineResult) media : null;
@@ -12652,6 +12662,7 @@ public class ChatActivityEnterView extends FrameLayout implements
                             getThreadMessageId() != threadId || getSendMonoForumPeerId() != monoPeerId || quickMediaSendAsPeerId() != sendAs ||
                             fragment.getChatMode() != ChatActivity.MODE_DEFAULT || isStories || isLiveComment ||
                             isInScheduleMode() || editingMessageObject != null || effectId != sendEffect ||
+                            getSendMessageSuggestionParams() != null || quickMediaDestinationHasPaidPrice(account, dialogId) ||
                             delegate != originalDelegate || delegate.getReplyToStory() != null ||
                             replyingMessageObject != reply || (reply != null && reply.getId() != replyId) ||
                             replyingTopMessage != replyTop || (replyTop != null && replyTop.getId() != replyTopId) ||
