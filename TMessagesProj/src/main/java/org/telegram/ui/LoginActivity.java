@@ -1867,6 +1867,12 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             return;
         }
         if (res.type instanceof TLGen_auth_SentCodeType_sentCodeTypeFirebaseSms && !res.type.verifiedFirebase && !isRequestingFirebaseSms) {
+            if (BuildConfig.MOD_NO_PUSH) {
+                // Ask the server for its ordinary fallback. Never fabricate attestation or a code.
+                isRequestingFirebaseSms = true;
+                resendCodeFromSafetyNet(params, res, "FIREBASE_DISABLED_FOR_TEST_BUILD");
+                return;
+            }
             if (PushListenerController.GooglePushListenerServiceProvider.INSTANCE.hasServices()) {
                 TLGen_auth_SentCodeType_sentCodeTypeFirebaseSms r = (TLGen_auth_SentCodeType_sentCodeTypeFirebaseSms) res.type;
                 needShowProgress(0);
@@ -1875,7 +1881,6 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                 if (r.play_integrity_nonce != null) {
                     IntegrityManager integrityManager = IntegrityManagerFactory.create(getContext());
                     final String nonce = new String(Base64.encode(r.play_integrity_nonce, Base64.URL_SAFE));
-                    FileLog.d("getting classic integrity with nonce = " + nonce);
                     Task<IntegrityTokenResponse> integrityTokenResponse = integrityManager.requestIntegrityToken(IntegrityTokenRequest.builder().setNonce(nonce).setCloudProjectNumber(r.play_integrity_project_id).build());
                     integrityTokenResponse
                         .addOnSuccessListener(result -> {
@@ -3178,7 +3183,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             TLGen_CodeSettings settings = new TLGen_CodeSettings();
             settings.allow_flashcall = simcardAvailable && allowCall && allowCancelCall && allowReadCallLog;
             settings.allow_missed_call = simcardAvailable && allowCall;
-            settings.allow_app_hash = settings.allow_firebase = PushListenerController.GooglePushListenerServiceProvider.INSTANCE.hasServices();
+            settings.allow_app_hash = settings.allow_firebase = !BuildConfig.MOD_NO_PUSH && PushListenerController.GooglePushListenerServiceProvider.INSTANCE.hasServices();
             if (forceDisableSafetyNet || TextUtils.isEmpty(BuildVars.SAFETYNET_KEY)) {
                 settings.allow_firebase = false;
             }
@@ -3191,9 +3196,6 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                     }
                     if (settings.logout_tokens == null) {
                         settings.logout_tokens = new ArrayList<>();
-                    }
-                    if (BuildVars.DEBUG_VERSION) {
-                        FileLog.d("login token to check " + new String(loginTokens.get(i).future_auth_token, StandardCharsets.UTF_8));
                     }
                     settings.logout_tokens.add(loginTokens.get(i).future_auth_token);
                     if (settings.logout_tokens.size() >= 20) {
@@ -6550,6 +6552,9 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             VerticalPositionAutoAnimator.attach(bottomContainer);
 
             bottomContainer.setOnClickListener(view -> {
+                if (BuildConfig.MOD_NO_PUSH) {
+                    return;
+                }
                 NotificationCenter.getGlobalInstance().addObserver(new NotificationCenter.NotificationCenterDelegate() {
                     @Override
                     public void didReceivedNotification(int id, int account, Object... args) {
@@ -6616,7 +6621,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             requestPhone = currentParams.getString("phoneFormated");
             phoneHash = currentParams.getString("phoneHash");
 
-            int v = params.getBoolean("googleSignInAllowed") && PushListenerController.GooglePushListenerServiceProvider.INSTANCE.hasServices() ? VISIBLE : GONE;
+            int v = !BuildConfig.MOD_NO_PUSH && params.getBoolean("googleSignInAllowed") && PushListenerController.GooglePushListenerServiceProvider.INSTANCE.hasServices() ? VISIBLE : GONE;
             loginOrView.setVisibility(v);
             signInWithGoogleView.setVisibility(v);
 
@@ -6884,6 +6889,9 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             signInWithGoogleView.setText(str);
 
             signInWithGoogleView.setOnClickListener(view -> {
+                if (BuildConfig.MOD_NO_PUSH) {
+                    return;
+                }
                 NotificationCenter.getGlobalInstance().addObserver(new NotificationCenter.NotificationCenterDelegate() {
                     @Override
                     public void didReceivedNotification(int id, int account, Object... args) {
@@ -7231,7 +7239,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                 confirmTextView.setText(AndroidUtilities.formatSpannable(getString(R.string.CheckYourEmailSubtitle), confirmText));
             }
 
-            int v = params.getBoolean("googleSignInAllowed") && PushListenerController.GooglePushListenerServiceProvider.INSTANCE.hasServices() ? VISIBLE : GONE;
+            int v = !BuildConfig.MOD_NO_PUSH && params.getBoolean("googleSignInAllowed") && PushListenerController.GooglePushListenerServiceProvider.INSTANCE.hasServices() ? VISIBLE : GONE;
             loginOrView.setVisibility(v);
             signInWithGoogleView.setVisibility(v);
 
@@ -8818,6 +8826,11 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
 
             final TLMethod<TLGen_auth_Authorization> request;
             if (fromFirebasePhoneNumberVerification) {
+                if (BuildConfig.MOD_NO_PUSH) {
+                    nextPressed = false;
+                    setPage(VIEW_PHONE_INPUT, true, null, true);
+                    return;
+                }
                 TLMethod_auth_firebasePnvSignUp req = new TLMethod_auth_firebasePnvSignUp();
                 req.first_name = firstNameField.getText().toString();
                 req.last_name = lastNameField.getText().toString();
@@ -10753,12 +10766,12 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                             purpose.phone_number = phone;
                             purpose.premium_days = premium_days;
 
-                            FileLog.d("LoginBilling found \"" + product + "\" product, with currency=" + purpose.currency + " amount=" + purpose.amount + "; phone=" + phone + ", phone_code_hash=" + phoneHash);
+                            FileLog.d("LoginBilling found \"" + product + "\" product, with currency=" + purpose.currency + " amount=" + purpose.amount);
 
                             final TLMethod_payments_canPurchaseStore req = new TLMethod_payments_canPurchaseStore();
                             req.purpose = purpose;
                             ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
-                                FileLog.d("LoginBilling canPurchaseStore returned " + res + " " + err);
+                                FileLog.d("LoginBilling canPurchaseStore completed");
                                 if (TLGen_Bool.boolTrue.is(res)) {
                                     button.setText(formatString(R.string.SMSFeePurchaseTitle, offer.getFormattedPrice()), false);
                                     button.setSubText(premium_days == 7 ? getString(R.string.SMSFeePurchaseText) : formatPluralStringComma("SMSFeePurchaseTextDays", premium_days), false);

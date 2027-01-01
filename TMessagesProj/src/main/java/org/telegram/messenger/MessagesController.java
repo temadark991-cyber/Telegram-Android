@@ -14402,20 +14402,7 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public void unregistedPush() {
-        if (getUserConfig().registeredForPush && SharedConfig.pushString.length() == 0) {
-            TLMethod_account_unregisterDevice req = new TLMethod_account_unregisterDevice();
-            req.token = SharedConfig.pushString;
-            req.token_type = SharedConfig.pushType;
-            for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                UserConfig userConfig = UserConfig.getInstance(a);
-                if (a != currentAccount && userConfig.isClientActivated()) {
-                    req.other_uids.add(userConfig.getClientUserId());
-                }
-            }
-            getConnectionsManager().sendRequest(req, (response, error) -> {
-
-            });
-        }
+        // Foreground-only: never send push registration requests.
     }
 
     public void performLogout(int type) {
@@ -14477,46 +14464,7 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public void registerForPush(@PushListenerController.PushType int pushType, String regid) {
-        if (TextUtils.isEmpty(regid) || registeringForPush || getUserConfig().getClientUserId() == 0) {
-            return;
-        }
-        if (getUserConfig().registeredForPush && regid.equals(SharedConfig.pushString)) {
-            return;
-        }
-        registeringForPush = true;
-        lastPushRegisterSendTime = SystemClock.elapsedRealtime();
-        if (SharedConfig.pushAuthKey == null) {
-            SharedConfig.pushAuthKey = new byte[256];
-            Utilities.random.nextBytes(SharedConfig.pushAuthKey);
-            SharedConfig.saveConfig();
-        }
-        TLMethod_account_registerDevice req = new TLMethod_account_registerDevice();
-        req.token_type = pushType;
-        req.token = regid;
-        req.no_muted = false;
-        req.secret = SharedConfig.pushAuthKey;
-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-            UserConfig userConfig = UserConfig.getInstance(a);
-            if (a != currentAccount && userConfig.isClientActivated()) {
-                long uid = userConfig.getClientUserId();
-                req.other_uids.add(uid);
-                if (BuildVars.LOGS_ENABLED) {
-                    FileLog.d("add other uid = " + uid + " for account " + currentAccount);
-                }
-            }
-        }
-        getConnectionsManager().sendRequest(req, (response, error) -> {
-            if (TLGen_Bool.boolTrue.is(response)) {
-                if (BuildVars.LOGS_ENABLED) {
-                    FileLog.d("account " + currentAccount + " registered for push, push type: " + pushType);
-                }
-                getUserConfig().registeredForPush = true;
-                SharedConfig.pushString = regid;
-                SharedConfig.pushType = pushType;
-                getUserConfig().saveConfig(false);
-            }
-            AndroidUtilities.runOnUIThread(() -> registeringForPush = false);
-        });
+        // Foreground-only: never send push registration requests.
     }
 
     public void loadCurrentState() {

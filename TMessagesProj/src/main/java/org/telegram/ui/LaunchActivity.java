@@ -2071,12 +2071,14 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                     final LinkManager linkManager = new LinkManager(this, intentAccount[0], progress, openedTelegram);
                     if (linkManager.handle(data)) {
                         if (intent.hasExtra(EXTRA_ACTION_TOKEN)) {
-                            final boolean success = true;
-                            final Action assistAction = new AssistActionBuilder()
-                                .setActionToken(intent.getStringExtra(EXTRA_ACTION_TOKEN))
-                                .setActionStatus(success ? Action.Builder.STATUS_TYPE_COMPLETED : Action.Builder.STATUS_TYPE_FAILED)
-                                .build();
-                            FirebaseUserActions.getInstance(this).end(assistAction);
+                            if (!BuildConfig.MOD_NO_PUSH) {
+                                final boolean success = true;
+                                final Action assistAction = new AssistActionBuilder()
+                                    .setActionToken(intent.getStringExtra(EXTRA_ACTION_TOKEN))
+                                    .setActionStatus(success ? Action.Builder.STATUS_TYPE_COMPLETED : Action.Builder.STATUS_TYPE_FAILED)
+                                    .build();
+                                FirebaseUserActions.getInstance(this).end(assistAction);
+                            }
                             intent.removeExtra(EXTRA_ACTION_TOKEN);
                         }
                         return true;
@@ -3010,12 +3012,14 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                             }
                         }
                         if (intent.hasExtra(EXTRA_ACTION_TOKEN)) {
-                            final boolean success = UserConfig.getInstance(currentAccount).isClientActivated() && "tg".equals(scheme) && unsupportedUrl == null;
-                            final Action assistAction = new AssistActionBuilder()
-                                    .setActionToken(intent.getStringExtra(EXTRA_ACTION_TOKEN))
-                                    .setActionStatus(success ? Action.Builder.STATUS_TYPE_COMPLETED : Action.Builder.STATUS_TYPE_FAILED)
-                                    .build();
-                            FirebaseUserActions.getInstance(this).end(assistAction);
+                            if (!BuildConfig.MOD_NO_PUSH) {
+                                final boolean success = UserConfig.getInstance(currentAccount).isClientActivated() && "tg".equals(scheme) && unsupportedUrl == null;
+                                final Action assistAction = new AssistActionBuilder()
+                                        .setActionToken(intent.getStringExtra(EXTRA_ACTION_TOKEN))
+                                        .setActionStatus(success ? Action.Builder.STATUS_TYPE_COMPLETED : Action.Builder.STATUS_TYPE_FAILED)
+                                        .build();
+                                FirebaseUserActions.getInstance(this).end(assistAction);
+                            }
                             intent.removeExtra(EXTRA_ACTION_TOKEN);
                         }
                         if (code != null || UserConfig.getInstance(currentAccount).isClientActivated()) {
@@ -3028,7 +3032,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                 req.hash = phoneHash;
                                 req.settings = new TLGen_CodeSettings();
                                 req.settings.allow_flashcall = false;
-                                req.settings.allow_app_hash = req.settings.allow_firebase = PushListenerController.GooglePushListenerServiceProvider.INSTANCE.hasServices();
+                                req.settings.allow_app_hash = req.settings.allow_firebase = !BuildConfig.MOD_NO_PUSH && PushListenerController.GooglePushListenerServiceProvider.INSTANCE.hasServices();
                                 SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Activity.MODE_PRIVATE);
                                 if (req.settings.allow_app_hash) {
                                     preferences.edit().putString("sms_hash", BuildVars.getSmsHash()).apply();
@@ -4188,7 +4192,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 if (progress != null) {
                     progress.end();
                 }
-                FileLog.e("cant import contact token, err=" + (error == null ? null : error.text)); // (no token in the log)
+                FileLog.e("cant import contact token");
                 final BaseFragment fragment = getLastFragment();
                 if (fragment != null) {
                     BulletinFactory.of(fragment).createErrorBulletin(LocaleController.getString(R.string.NoUsernameFound)).show();
@@ -4356,7 +4360,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                     args.putLong("user_id", user.id);
                     presentFragment(new ChatActivity(args));
                 } else {
-                    FileLog.e("cant import contact token. token=" + contactToken + " err=" + (error == null ? null : error.text));
+                    FileLog.e("cant import contact token");
                     BulletinFactory.of(mainFragmentsStack.get(mainFragmentsStack.size() - 1)).createErrorBulletin(LocaleController.getString(R.string.NoUsernameFound)).show();
                 }
 

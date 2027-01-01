@@ -24,7 +24,11 @@ dependencies {
     implementation files('../TMessagesProj/libs/libgsaverification-client.aar')
 }
 
-// Only the explicitly isolated test build uses the generated high-priority overlay.
+// This checkout is intentionally foreground-only; never assemble it without the private test flag.
+if (providers.gradleProperty("modNoPush").getOrElse("false") != "true") {
+    throw new GradleException("The foreground-only standalone build requires modNoPush=true")
+}
+
 def standaloneManifest = file('../TMessagesProj/config/release/AndroidManifest_standalone.xml')
 if (providers.gradleProperty("modNoPush").getOrElse("false") == "true") {
     if (providers.gradleProperty("modPrivate").getOrElse("false") != "true" ||

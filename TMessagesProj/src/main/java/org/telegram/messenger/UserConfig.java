@@ -145,7 +145,7 @@ public class UserConfig extends BaseController {
                     if (currentAccount == 0) {
                         editor.putInt("selectedAccount", selectedAccount);
                     }
-                    editor.putBoolean("registeredForPush", registeredForPush);
+                    editor.remove("registeredForPush");
                     editor.putInt("lastSendMessageId", lastSendMessageId);
                     editor.putInt("contactsSavedCount", contactsSavedCount);
                     editor.putInt("lastBroadcastId", lastBroadcastId);
@@ -297,7 +297,10 @@ public class UserConfig extends BaseController {
             if (currentAccount == 0) {
                 selectedAccount = preferences.getInt("selectedAccount", 0);
             }
-            registeredForPush = preferences.getBoolean("registeredForPush", false);
+            registeredForPush = false;
+            if (preferences.contains("registeredForPush")) {
+                preferences.edit().remove("registeredForPush").apply();
+            }
             lastSendMessageId = preferences.getInt("lastSendMessageId", -210000);
             contactsSavedCount = preferences.getInt("contactsSavedCount", 0);
             lastBroadcastId = preferences.getInt("lastBroadcastId", -1);

@@ -448,6 +448,13 @@ public class SharedConfig {
     private static boolean proxyListLoaded;
     public static ProxyInfo currentProxy;
 
+    private static void clearObsoletePushPreferences(SharedPreferences.Editor editor) {
+        editor.remove("pushString2");
+        editor.remove("pushAuthKey");
+        editor.remove("pushType");
+        editor.remove("pushStatSent");
+    }
+
     public static void saveConfig() {
         synchronized (sync) {
             try {
@@ -466,10 +473,7 @@ public class SharedConfig {
                 editor.putBoolean("useFingerprint", useFingerprintLock);
                 editor.putBoolean("walletUseFingerprintLock", walletUseFingerprintLock);
                 editor.putBoolean("allowScreenCapture", allowScreenCapture);
-                editor.putString("pushString2", pushString);
-                editor.putInt("pushType", pushType);
-                editor.putBoolean("pushStatSent", pushStatSent);
-                editor.putString("pushAuthKey", pushAuthKey != null ? Base64.encodeToString(pushAuthKey, Base64.DEFAULT) : "");
+                clearObsoletePushPreferences(editor);
                 editor.putInt("lastLocalId", lastLocalId);
                 editor.putString("passportConfigJson", passportConfigJson);
                 editor.putInt("passportConfigHash", passportConfigHash);
@@ -546,18 +550,23 @@ public class SharedConfig {
             walletUseFingerprintLock = preferences.getBoolean("walletUseFingerprintLock", true);
             allowScreenCapture = preferences.getBoolean("allowScreenCapture", false);
             lastLocalId = preferences.getInt("lastLocalId", -210000);
-            pushString = preferences.getString("pushString2", "");
-            pushType = preferences.getInt("pushType", PushListenerController.PUSH_TYPE_FIREBASE);
-            pushStatSent = preferences.getBoolean("pushStatSent", false);
+            // This branch has no push receiver or registration path. Do not read old push secrets.
+            pushString = "";
+            pushType = PushListenerController.PUSH_TYPE_FIREBASE;
+            pushStatSent = false;
+            pushAuthKey = null;
+            pushAuthKeyId = null;
+            if (preferences.contains("pushString2") || preferences.contains("pushAuthKey") ||
+                    preferences.contains("pushType") || preferences.contains("pushStatSent")) {
+                SharedPreferences.Editor pushEditor = preferences.edit();
+                clearObsoletePushPreferences(pushEditor);
+                pushEditor.apply();
+            }
             passportConfigJson = preferences.getString("passportConfigJson", "");
             passportConfigHash = preferences.getInt("passportConfigHash", 0);
             storageCacheDir = preferences.getString("storageCacheDir", null);
             proxyRotationEnabled = preferences.getBoolean("proxyRotationEnabled", false);
             proxyRotationTimeout = preferences.getInt("proxyRotationTimeout", ProxyRotationController.DEFAULT_TIMEOUT_INDEX);
-            String authKeyString = preferences.getString("pushAuthKey", null);
-            if (!TextUtils.isEmpty(authKeyString)) {
-                pushAuthKey = Base64.decode(authKeyString, Base64.DEFAULT);
-            }
 
             if (passcodeHash.length() > 0 && lastPauseTime == 0) {
                 lastPauseTime = (int) (SystemClock.elapsedRealtime() / 1000 - 60 * 10);

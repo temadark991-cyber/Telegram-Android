@@ -141,10 +141,10 @@ if (appPackage == "dev.temadark.m33messenger" && privateMod != "true") {
     throw new GradleException("APP_PACKAGE=dev.temadark.m33messenger requires modPrivate=true")
 }
 
-// Foreground-only test build: opt in separately; never change normal or official variants.
+// Foreground-only source branch: the full Phase5 build lives on its separate branch.
 def modNoPush = providers.gradleProperty("modNoPush").getOrElse("false")
-if (!(modNoPush in ["true", "false"])) {
-    throw new GradleException("modNoPush must be true or false")
+if (modNoPush != "true") {
+    throw new GradleException("This foreground-only branch requires modNoPush=true; use the full Phase5 branch for push-enabled builds")
 }
 if (modNoPush == "true") {
     if (privateMod != "true" || appPackage != "dev.temadark.m33messenger") {
@@ -157,6 +157,35 @@ if (modNoPush == "true") {
         !(taskPath.startsWith(":TMessagesProj_AppStandalone:") || taskPath.startsWith(":TMessagesProj:"))
     }) {
         throw new GradleException("modNoPush requires explicit TMessagesProj_AppStandalone or TMessagesProj task paths")
+    }
+    // The compile-only fixture must be copied into both module roots by the isolated build job.
+    // Never compile the foreground APK with tracked or real Google-services configuration.
+    def fixture = file('config/mod-no-push/google-services.fixture.json')
+    if (!fixture.isFile()) {
+        throw new GradleException("Foreground test compile fixture missing")
+    }
+    def fixtureBytes = fixture.bytes
+    for (def target : [file('google-services.json'), rootProject.file('TMessagesProj_AppStandalone/google-services.json')]) {
+        if (!target.isFile() || !java.util.Arrays.equals(target.bytes, fixtureBytes)) {
+            throw new GradleException("Foreground test requires the synthetic Google-services compile fixture in both module roots")
+        }
+        // Google Services searches deeper flavor/build-type src paths before the module root.
+        // Reject every alternate JSON and any plugin-specific static resource directory, even
+        // if a candidate is linked into the tree or belongs to a different build variant.
+        def sourceDir = new File(target.parentFile, 'src')
+        if (sourceDir.exists()) {
+            def paths = java.nio.file.Files.walk(sourceDir.toPath(), java.nio.file.FileVisitOption.FOLLOW_LINKS)
+            try {
+                if (paths.anyMatch { path ->
+                    def name = path.getFileName().toString()
+                    name == 'google-services.json' || name == 'google-services'
+                }) {
+                    throw new GradleException("Foreground test must not contain alternate Google-services source-set inputs")
+                }
+            } finally {
+                paths.close()
+            }
+        }
     }
 }
 

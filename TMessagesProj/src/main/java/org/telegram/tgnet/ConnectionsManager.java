@@ -230,18 +230,7 @@ public class ConnectionsManager extends BaseController {
     }
 
     private String getRegId() {
-        String pushString = SharedConfig.pushString;
-        if (!TextUtils.isEmpty(pushString) && SharedConfig.pushType == PushListenerController.PUSH_TYPE_HUAWEI) {
-            pushString = "huawei://" + pushString;
-        }
-        if (TextUtils.isEmpty(pushString) && !TextUtils.isEmpty(SharedConfig.pushStringStatus)) {
-            pushString = SharedConfig.pushStringStatus;
-        }
-        if (TextUtils.isEmpty(pushString)) {
-            String tag = SharedConfig.pushType == PushListenerController.PUSH_TYPE_FIREBASE ? "FIREBASE" : "HUAWEI";
-            pushString = SharedConfig.pushStringStatus = "__" + tag + "_GENERATING_SINCE_" + getCurrentTime() + "__";
-        }
-        return pushString;
+        return "__NO_GOOGLE_PLAY_SERVICES__";
     }
 
     public boolean isPushConnectionEnabled() {
@@ -375,7 +364,7 @@ public class ConnectionsManager extends BaseController {
 
     private void sendRequestInternal(TLMethod<?> object, RequestDelegate onComplete, RequestDelegateTimestamp onCompleteTimestamp, QuickAckDelegate onQuickAck, WriteToSocketDelegate onWriteToSocket, int flags, int datacenterId, int connectionType, boolean immediate, int requestToken) {
         if (BuildVars.LOGS_ENABLED) {
-            FileLog.d("send request " + object + " with token = " + requestToken);
+            FileLog.d("send request");
         }
         try {
             NativeByteBuffer buffer = new NativeByteBuffer(object.getObjectSize());
@@ -412,7 +401,7 @@ public class ConnectionsManager extends BaseController {
                         error.code = errorCode;
                         error.text = errorText;
                         if (BuildVars.LOGS_ENABLED && error.code != -2000) {
-                            FileLog.e(object + " got error " + error.code + " " + error.text);
+                            FileLog.e("request failed, code " + error.code);
                         }
                     }
                     if ((connectionType & ConnectionTypeDownload) != 0 && VideoPlayer.activePlayers.isEmpty()) {
@@ -433,8 +422,7 @@ public class ConnectionsManager extends BaseController {
                         resp.networkType = networkType;
                     }
                     if (BuildVars.LOGS_ENABLED) {
-                        FileLog.d("java received " + resp + (error != null ? " error = " + error : "") + " messageId = 0x" + Long.toHexString(requestMsgId));
-                        FileLog.dumpResponseAndRequest(currentAccount, object, resp, error, requestMsgId, finalStartRequestTime, requestToken);
+                        FileLog.d("java received response");
                     }
                     final TLObject finalResponse = resp;
                     final TLRPC.TL_error finalError = error;
@@ -687,19 +675,8 @@ public class ConnectionsManager extends BaseController {
     }
 
     public static void setRegId(String regId, @PushListenerController.PushType int type, String status) {
-        String pushString = regId;
-        if (!TextUtils.isEmpty(pushString) && type == PushListenerController.PUSH_TYPE_HUAWEI) {
-            pushString = "huawei://" + pushString;
-        }
-        if (TextUtils.isEmpty(pushString) && !TextUtils.isEmpty(status)) {
-            pushString = status;
-        }
-        if (TextUtils.isEmpty(pushString)) {
-            String tag = type == PushListenerController.PUSH_TYPE_FIREBASE ? "FIREBASE" : "HUAWEI";
-            pushString = SharedConfig.pushStringStatus = "__" + tag + "_GENERATING_SINCE_" + getInstance(0).getCurrentTime() + "__";
-        }
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-            native_setRegId(a, pushString);
+            native_setRegId(a, "__NO_GOOGLE_PLAY_SERVICES__");
         }
     }
 
@@ -798,10 +775,9 @@ public class ConnectionsManager extends BaseController {
             buff.reused = true;
             int constructor = buff.readInt32(true);
             final TLGen_Updates message = TLGen_Updates.TLdeserialize(buff, constructor, true);
-            FileLog.dumpUnparsedMessage(message, messageId, currentAccount);
             if (message != null) {
                 if (BuildVars.LOGS_ENABLED) {
-                    FileLog.d("java received " + message);
+                    FileLog.d("java received message");
                 }
                 KeepAliveJob.finishJob();
                 Utilities.stageQueue.postRunnable(() -> AccountInstance.getInstance(currentAccount).getMessagesController().processUpdates((TLGen_Updates) message, false));
@@ -1362,27 +1338,17 @@ public class ConnectionsManager extends BaseController {
         });
     }
 
-    // Native retries a 500 on its own; without this the failed attempt leaves no protocol dump.
+    // Keep the JNI callback ABI, but never dump server error payloads.
     @Keep
     public static void onRequestServerError(final int currentAccount, final int requestToken, final int code, final String text, final long requestMsgId) {
-        if (!BuildVars.LOGS_ENABLED) {
-            return;
-        }
-        RequestCallbacks callbacks = getInstance(currentAccount).requestCallbacks.get(requestToken);
-        if (callbacks == null) {
-            return;
-        }
-        TLRPC.TL_error error = new TLRPC.TL_error();
-        error.code = code;
-        error.text = text;
-        FileLog.dumpResponseAndRequest(currentAccount, callbacks.request, null, error, requestMsgId, callbacks.startRequestTime, requestToken);
+        // Foreground-only: native retains retry responsibility.
     }
 
     @Keep
     public static void onIntegrityCheckClassic(final int currentAccount, final int requestToken, final String project, final String nonce) {
         AndroidUtilities.runOnUIThread(() -> {
             long start = System.currentTimeMillis();
-            FileLog.d("account"+currentAccount+": server requests integrity classic check with project = "+project+" nonce = " + nonce);
+            FileLog.d("server requests integrity classic check");
             IntegrityManager integrityManager = IntegrityManagerFactory.create(ApplicationLoader.applicationContext);
             final long project_id;
             try {
@@ -1403,7 +1369,7 @@ public class ConnectionsManager extends BaseController {
                         return;
                     }
 
-                    FileLog.d("account"+currentAccount+": integrity check successfully gave token: " + token + " in " + (System.currentTimeMillis() - start) + "ms");
+                    FileLog.d("integrity check succeeded");
                     try {
                         native_receivedIntegrityCheckClassic(currentAccount, requestToken, nonce, token);
                     } catch (Exception e) {

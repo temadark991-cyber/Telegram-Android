@@ -157,7 +157,7 @@ public class FirebasePhoneNumberVerificationHelper {
     }
 
     public static void getVerificationSupportInfo(Utilities.Callback<List<VerificationSupportResult>> callback) {
-        if (!BuildVars.SUPPORTS_FPNV) {
+        if (BuildConfig.MOD_NO_PUSH || !BuildVars.SUPPORTS_FPNV) {
             callback.run(Collections.emptyList());
             return;
         }
@@ -186,6 +186,10 @@ public class FirebasePhoneNumberVerificationHelper {
         @Nullable Runnable onVerifying
     ) {
         final TaskCompletionSource<TLGen_auth_Authorization> taskSource = new TaskCompletionSource<>(cancellationToken);
+        if (BuildConfig.MOD_NO_PUSH) {
+            taskSource.trySetException(new IllegalStateException("Firebase verification unavailable in foreground test"));
+            return taskSource.getTask();
+        }
         final CredentialManager credentialManager = CredentialManager.create(context);
         final Runnable[] cancel = new Runnable[1];
 
