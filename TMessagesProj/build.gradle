@@ -141,6 +141,25 @@ if (appPackage == "dev.temadark.m33messenger" && privateMod != "true") {
     throw new GradleException("APP_PACKAGE=dev.temadark.m33messenger requires modPrivate=true")
 }
 
+// Foreground-only test build: opt in separately; never change normal or official variants.
+def modNoPush = providers.gradleProperty("modNoPush").getOrElse("false")
+if (!(modNoPush in ["true", "false"])) {
+    throw new GradleException("modNoPush must be true or false")
+}
+if (modNoPush == "true") {
+    if (privateMod != "true" || appPackage != "dev.temadark.m33messenger") {
+        throw new GradleException("modNoPush requires modPrivate=true and APP_PACKAGE=dev.temadark.m33messenger")
+    }
+    // Only the standalone app installs the no-push manifest overlay. Require exact task paths
+    // so an unqualified assemble or another app APK cannot silently use a mismatched flag.
+    if (gradle.startParameter.taskNames.isEmpty() || gradle.startParameter.taskNames.any { name ->
+        def taskPath = name.startsWith(":") ? name : ":" + name
+        !(taskPath.startsWith(":TMessagesProj_AppStandalone:") || taskPath.startsWith(":TMessagesProj:"))
+    }) {
+        throw new GradleException("modNoPush requires explicit TMessagesProj_AppStandalone or TMessagesProj task paths")
+    }
+}
+
 android {
     compileSdk 36
     buildToolsVersion '36.0.0'
@@ -173,6 +192,7 @@ android {
     defaultConfig {
         minSdk 23
         buildConfigField "boolean", "PRIVATE_MOD", privateMod
+        buildConfigField "boolean", "MOD_NO_PUSH", modNoPush
         manifestPlaceholders.putAll([
             modAllowBackup: privateMod == "true" ? "false" : "true",
             modFullBackupContent: privateMod == "true" ? "false" : "true",
