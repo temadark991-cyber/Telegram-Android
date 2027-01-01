@@ -1220,6 +1220,7 @@ public class ChatActivity extends BaseFragment implements
     private ChatPullingDownDrawable pullingDownDrawable;
     private Animator pullingDownBackAnimator;
     private int modPullNextGeneration;
+    private long modPullNextGestureRevision;
     private boolean fromPullingDownTransition;
     private boolean toPullingDownTransition;
     private ChatActivity pullingDownAnimateToActivity;
@@ -5253,7 +5254,7 @@ public class ChatActivity extends BaseFragment implements
                 if (e.getAction() == MotionEvent.ACTION_DOWN) {
                     scrollByTouch = true;
                 }
-                if (pullingDownOffset != 0 && isModPullToNextDisabled() &&
+                if (pullingDownOffset != 0 && isModPullToNextGestureInvalid() &&
                         (e.getAction() == MotionEvent.ACTION_UP || e.getAction() == MotionEvent.ACTION_CANCEL)) {
                     abortModPullToNext();
                 } else if (pullingDownOffset != 0 && (e.getAction() == MotionEvent.ACTION_UP || e.getAction() == MotionEvent.ACTION_CANCEL)) {
@@ -5270,10 +5271,16 @@ public class ChatActivity extends BaseFragment implements
                             animator.setInterpolator(CubicBezierInterpolator.DEFAULT);
                             animator.start();
                             final int gestureGeneration = modPullNextGeneration;
+                            final long gestureRevision = modPullNextGestureRevision;
                             pullingDownDrawable.runOnAnimationFinish(() -> {
-                                if (gestureGeneration == modPullNextGeneration) {
-                                    animateToNextChat();
+                                if (gestureGeneration != modPullNextGeneration) {
+                                    return;
                                 }
+                                if (BuildConfig.PRIVATE_MOD && gestureRevision != SharedSettings.getPullToNextRevision()) {
+                                    abortModPullToNext();
+                                    return;
+                                }
+                                animateToNextChat();
                             });
                         } else {
                             animateToNextChat();
@@ -5697,6 +5704,7 @@ public class ChatActivity extends BaseFragment implements
                     drawChatForegroundElements(canvas);
                     canvas.restoreToCount(restoreToCount);
                 } else {
+                    drawingChatListViewYoffset = 0;
                     drawChatBackgroundElements(canvas);
                     super.dispatchDraw(canvas);
                     drawChatForegroundElements(canvas);
@@ -6798,7 +6806,7 @@ public class ChatActivity extends BaseFragment implements
 
             @Override
             public int scrollVerticallyBy(int dy, RecyclerView.Recycler recycler, RecyclerView.State state) {
-                if (pullingDownOffset != 0 && isModPullToNextDisabled()) {
+                if (pullingDownOffset != 0 && isModPullToNextGestureInvalid()) {
                     abortModPullToNext();
                 }
                 if (dy < 0 && pullingDownOffset != 0) {
@@ -6834,6 +6842,14 @@ public class ChatActivity extends BaseFragment implements
                 final boolean allowPullingDownScroll = !isInPollAddOptionMode() && !hasSelectedMessages() &&
                         !isModPullToNextDisabled();
                 if (allowPullingDownScroll && dy > 0 && scrolled == 0 && (ChatObject.isChannel(currentChat) && !currentChat.megagroup || isTopic && !UserObject.isBotForum(currentUser)) && chatMode != MODE_SAVED && chatMode != MODE_WELCOME_MESSAGES && chatMode != MODE_SCHEDULED && chatListView.getScrollState() == RecyclerView.SCROLL_STATE_DRAGGING && !chatListView.isFastScrollAnimationRunning() && !chatListView.isMultiselect() && !isReport()) {
+                    if (pullingDownOffset == 0 && BuildConfig.PRIVATE_MOD) {
+                        long revision = SharedSettings.getPullToNextRevision();
+                        if (modPullNextGestureRevision != revision) {
+                            // A new pull after toggling must not be cancelled by an older callback.
+                            modPullNextGeneration++;
+                            modPullNextGestureRevision = revision;
+                        }
+                    }
                     if (pullingDownOffset == 0 && pullingDownDrawable != null) {
                         if (nextChannels != null && !nextChannels.isEmpty()) {
                             pullingDownDrawable.updateDialog(nextChannels.get(0));
@@ -11950,16 +11966,22 @@ public class ChatActivity extends BaseFragment implements
     }
 
     private boolean isModPullToNextDisabled() {
-        return BuildConfig.PRIVATE_MOD && SharedSettings.disablePullToNext.get();
+        return BuildConfig.PRIVATE_MOD && SharedSettings.isPullToNextDisabled();
+    }
+
+    private boolean isModPullToNextGestureInvalid() {
+        return BuildConfig.PRIVATE_MOD && (isModPullToNextDisabled() ||
+                modPullNextGestureRevision != SharedSettings.getPullToNextRevision());
     }
 
     private void abortModPullToNext() {
         // Invalidate a pending drawable callback even if the option is quickly switched back off.
         modPullNextGeneration++;
+        modPullNextGestureRevision = SharedSettings.getPullToNextRevision();
         if (toPullingDownTransition || pullingDownAnimateToActivity != null) {
             return; // A navigation already accepted before the switch keeps its transition.
         }
-        final boolean hadPull = pullingDownOffset != 0 ||
+        final boolean hadPull = pullingDownOffset != 0 || drawingChatListViewYoffset != 0 ||
                 pullingDownBackAnimator != null && pullingDownBackAnimator.isStarted() ||
                 animatorPullingDownContainerVisibility.getFloatValue() != 0f;
         if (pullingDownBackAnimator != null) {
@@ -11968,6 +11990,7 @@ public class ChatActivity extends BaseFragment implements
             pullingDownBackAnimator = null;
         }
         pullingDownOffset = 0;
+        drawingChatListViewYoffset = 0;
         if (hadPull && chatListView != null && fragmentView != null) {
             animatorPullingDownContainerVisibility.setValue(false, false);
             chatListView.setOverScrollMode(View.OVER_SCROLL_ALWAYS);
@@ -11977,7 +12000,7 @@ public class ChatActivity extends BaseFragment implements
     }
 
     private void animateToNextChat() {
-        if (isModPullToNextDisabled()) {
+        if (isModPullToNextGestureInvalid()) {
             abortModPullToNext();
             return;
         }
@@ -22227,7 +22250,8 @@ public class ChatActivity extends BaseFragment implements
     @Override
     public void didReceivedNotification(int id, int account, final Object... args) {
         if (id == NotificationCenter.modPullToNextChanged) {
-            if (BuildConfig.PRIVATE_MOD && args.length > 0 && Boolean.TRUE.equals(args[0])) {
+            if (isModPullToNextDisabled() && args.length > 1 && Boolean.TRUE.equals(args[0]) &&
+                    args[1] instanceof Long && ((Long) args[1]).longValue() == SharedSettings.getPullToNextRevision()) {
                 abortModPullToNext();
             }
         } else if (id == NotificationCenter.messagesDidLoad) {

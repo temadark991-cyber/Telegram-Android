@@ -79,7 +79,7 @@ public class ModSettingsActivity extends UniversalFragment {
         items.add(UItem.asShadow(getString(R.string.ModDisableDoubleTapReactionsInfo)));
         items.add(UItem.asCheck(ID_MASK_OWN_PHONE_NUMBER, getString(R.string.ModMaskOwnPhoneNumber)).setChecked(SharedSettings.maskOwnPhoneNumber.get()));
         items.add(UItem.asShadow(getString(R.string.ModMaskOwnPhoneNumberInfo)));
-        items.add(UItem.asCheck(ID_DISABLE_PULL_TO_NEXT, getString(R.string.ModDisablePullToNext)).setChecked(SharedSettings.disablePullToNext.get()));
+        items.add(UItem.asCheck(ID_DISABLE_PULL_TO_NEXT, getString(R.string.ModDisablePullToNext)).setChecked(SharedSettings.isPullToNextDisabled()));
         items.add(UItem.asShadow(getString(R.string.ModDisablePullToNextInfo)));
         items.add(UItem.asCheck(ID_HIDE_KEYBOARD_ON_CHAT_DRAG, getString(R.string.ModHideKeyboardOnChatDrag)).setChecked(SharedSettings.hideKeyboardOnChatDrag.get()));
         items.add(UItem.asShadow(getString(R.string.ModHideKeyboardOnChatDragInfo)));
@@ -112,8 +112,9 @@ public class ModSettingsActivity extends UniversalFragment {
                 NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.modOwnPhoneMaskChanged);
                 break;
             case ID_DISABLE_PULL_TO_NEXT:
-                boolean pullToNextDisabled = SharedSettings.disablePullToNext.toggle();
-                NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.modPullToNextChanged, pullToNextDisabled);
+                boolean pullToNextDisabled = SharedSettings.toggleDisablePullToNext();
+                NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.modPullToNextChanged,
+                        pullToNextDisabled, SharedSettings.getPullToNextRevision());
                 break;
             case ID_HIDE_KEYBOARD_ON_CHAT_DRAG:
                 SharedSettings.hideKeyboardOnChatDrag.toggle();

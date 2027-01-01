@@ -56,8 +56,24 @@ public final class SharedSettings {
     public static final BooleanSetting maskOwnPhoneNumber =
         BooleanSetting.of("mod_mask_own_phone_number", false);
 
-    public static final BooleanSetting disablePullToNext =
+    private static final BooleanSetting disablePullToNext =
         BooleanSetting.of("mod_disable_pull_to_next", false);
+    private static volatile long pullToNextRevision;
+
+    public static boolean isPullToNextDisabled() {
+        return disablePullToNext.get();
+    }
+
+    /** Local revision changes synchronously with a setting toggle, independent of UI event delivery. */
+    public static synchronized boolean toggleDisablePullToNext() {
+        boolean disabled = disablePullToNext.toggle();
+        pullToNextRevision++;
+        return disabled;
+    }
+
+    public static long getPullToNextRevision() {
+        return pullToNextRevision;
+    }
 
     public static final BooleanSetting hideKeyboardOnChatDrag =
         BooleanSetting.of("mod_hide_keyboard_on_chat_drag", false);
