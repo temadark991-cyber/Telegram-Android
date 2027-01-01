@@ -144,6 +144,7 @@ import org.telegram.ui.community.CommunityArrowDrawable;
 import org.telegram.ui.community.CommunitySheet;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -360,6 +361,15 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             if (!isAttachedToWindow() || currentDialogId == 0 && customDialog == null) {
                 return;
             }
+            if (listThumbsOptimized) {
+                int color = ColorUtils.setAlphaComponent(getThemedColor(Theme.key_chats_message), 40);
+                for (ImageReceiver receiver : thumbImage) {
+                    Drawable placeholder = receiver.getStaticThumb();
+                    if (placeholder instanceof GradientDrawable) {
+                        ((GradientDrawable) placeholder).setColor(color);
+                    }
+                }
+            }
             update(0);
         } catch (Exception e) {
             FileLog.e(e);
@@ -537,6 +547,12 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
     private Paint thumbBackgroundPaint;
     private boolean[] thumbImageSeen = new boolean[3];
     private ImageReceiver[] thumbImage = new ImageReceiver[3];
+    // Remember the exact normal-list image requests so the setting can be toggled without rebuilding text/layout.
+    private ListThumbRequest[] listThumbRequests;
+    private long listThumbDialogId;
+    private MessageObject listThumbMessage;
+    private int listThumbRequestMask;
+    private boolean listThumbsOptimized;
     /** A round whose file frame isn't its picture (a shape, two cameras): its thumb is drawn as the round's first frame. */
     private final RoundVideoRenderer[] thumbRound = new RoundVideoRenderer[3];
     private boolean[] drawPlay = new boolean[3];
@@ -994,11 +1010,15 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         ordinaryUserAvatarBound = true;
     }
 
-    /** Rebind only the avatar, leaving the dialog row layout and metadata untouched. */
+    /** Rebind only avatar/thumbnail requests, leaving row layout and metadata untouched. */
     public void refreshListAvatarOptimization() {
-        if (isAttachedToWindow() && ordinaryUserAvatarBound && user != null && ordinaryUserAvatarStatic != shouldUseStaticListAvatar()) {
+        if (!isAttachedToWindow()) {
+            return;
+        }
+        if (ordinaryUserAvatarBound && user != null && ordinaryUserAvatarStatic != shouldUseStaticListAvatar()) {
             bindOrdinaryUserAvatar(user);
         }
+        refreshListThumbnailOptimization();
     }
 
     public void setPreloader(DialogsAdapter.DialogsPreloader preloader) {
@@ -1048,6 +1068,8 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             bindOrdinaryUserAvatar(user);
         }
         avatarImage.onAttachedToWindow();
+        // Replace outdated detached ImageReceiver backups before they can start a request.
+        refreshListThumbnailOptimization();
         for (int i = 0; i < thumbImage.length; ++i) {
             thumbImage[i].onAttachedToWindow();
         }
@@ -1346,10 +1368,12 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         if (isDialogCell) {
             boolean needUpdate = updateHelper.update();
             if (!needUpdate && currentDialogFolderId == 0 && currentDialogCommunityId == 0 && encryptedChat == null) {
+                refreshListThumbnailOptimization();
                 return;
             }
         }
 
+        final int previousListThumbMask = beginListThumbnailLayout();
         if (useForceThreeLines || SharedConfig.useThreeLinesLayout || true) {
             Theme.dialogs_namePaint[0].setTextSize(dp(17));
             Theme.dialogs_nameEncryptedPaint[0].setTextSize(dp(17));
@@ -3096,6 +3120,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             }
         }
         updateThumbsPosition();
+        finishListThumbnailLayout(previousListThumbMask);
     }
 
     public void setTitleOverride(String s) {
@@ -3372,8 +3397,11 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             }
 
             for (int i = 0; i < thumbImage.length; ++i) {
-                thumbImage[i].setImageBitmap((BitmapDrawable) null);
+                clearListThumbnail(i);
             }
+            clearSavedListThumbnailRequests();
+            listThumbRequestMask = 0;
+            listThumbsOptimized = false;
             drawMonoforumAvatar = false;
             drawCommunityAvatar = false;
             avatarImage.setRoundRadius(dp(26));
@@ -3627,6 +3655,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                     if (ordinaryUserAvatarBound && user != null && ordinaryUserAvatarStatic != shouldUseStaticListAvatar()) {
                         bindOrdinaryUserAvatar(user);
                     }
+                    refreshListThumbnailOptimization();
                     //if (invalidate) {
                         invalidate();
                    // }
@@ -5824,6 +5853,180 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         return captionMessage;
     }
 
+    private static final class ListThumbRequest {
+        final ImageLocation imageLocation, thumbLocation;
+        final String imageFilter, thumbFilter;
+        final long size;
+        final MessageObject parent;
+        final int radius;
+
+        ListThumbRequest(ImageLocation imageLocation, String imageFilter, ImageLocation thumbLocation, String thumbFilter,
+                         long size, MessageObject parent, int radius) {
+            this.imageLocation = imageLocation;
+            this.imageFilter = imageFilter;
+            this.thumbLocation = thumbLocation;
+            this.thumbFilter = thumbFilter;
+            this.size = size;
+            this.parent = parent;
+            this.radius = radius;
+        }
+    }
+
+    private void clearSavedListThumbnailRequests() {
+        if (listThumbRequests != null) {
+            Arrays.fill(listThumbRequests, null);
+        }
+        listThumbDialogId = 0;
+        listThumbMessage = null;
+    }
+
+    private void clearListThumbnail(int index) {
+        thumbImage[index].setImageBitmap((BitmapDrawable) null);
+    }
+
+    private boolean isListThumbnailEligible() {
+        return isDialogCell && listAvatarOptimizationEligible && !isTransitionSupport;
+    }
+
+    private boolean shouldOptimizeListThumbnails() {
+        return isListThumbnailEligible() && SharedSettings.backgroundOptimization.get();
+    }
+
+    private boolean listThumbnailRequestsMatchRow() {
+        return isListThumbnailEligible() && listThumbRequests != null
+                && listThumbDialogId == currentDialogId && listThumbMessage == message;
+    }
+
+    private int beginListThumbnailLayout() {
+        boolean optimized = shouldOptimizeListThumbnails();
+        int previousMask = listThumbRequestMask;
+        if (optimized && !listThumbsOptimized) {
+            // Old detached backups may contain normal requests, including unused slots from recycled rows.
+            for (int i = 0; i < thumbImage.length; i++) {
+                clearListThumbnail(i);
+            }
+            previousMask = 0;
+        }
+        listThumbsOptimized = optimized;
+        listThumbRequestMask = 0;
+        clearSavedListThumbnailRequests();
+        if (isListThumbnailEligible()) {
+            listThumbDialogId = currentDialogId;
+            listThumbMessage = message;
+        }
+        return previousMask;
+    }
+
+    private void finishListThumbnailLayout(int previousMask) {
+        if (thumbsCount == 0) {
+            clearSavedListThumbnailRequests();
+            if (listThumbsOptimized) {
+                previousMask |= listThumbRequestMask;
+                listThumbRequestMask = 0;
+            }
+        }
+        if (listThumbsOptimized) {
+            int stale = previousMask & ~listThumbRequestMask;
+            for (int i = 0; i < thumbImage.length; i++) {
+                if ((stale & (1 << i)) != 0) {
+                    clearListThumbnail(i);
+                }
+            }
+        }
+    }
+
+    private void bindListThumbnail(int index, ImageLocation imageLocation, String imageFilter,
+                                   ImageLocation thumbLocation, String thumbFilter, long size, MessageObject parent, int radius) {
+        listThumbRequestMask |= 1 << index;
+        if (isListThumbnailEligible()) {
+            if (listThumbRequests == null) {
+                listThumbRequests = new ListThumbRequest[thumbImage.length];
+            }
+            ListThumbRequest request = new ListThumbRequest(imageLocation, imageFilter, thumbLocation, thumbFilter, size, parent, radius);
+            listThumbRequests[index] = request;
+            applyListThumbnail(index, request);
+        } else {
+            thumbImage[index].setImage(imageLocation, imageFilter, thumbLocation, thumbFilter, size, null, parent, 0);
+        }
+    }
+
+    private void applyListThumbnail(int index, ListThumbRequest request) {
+        ImageReceiver receiver = thumbImage[index];
+        if (!listThumbsOptimized) {
+            receiver.setImage(request.imageLocation, request.imageFilter, request.thumbLocation, request.thumbFilter,
+                    request.size, null, request.parent, 0);
+            return;
+        }
+
+        // The ordinary stripped thumbnail is carried in the message itself. The existing ImageLoader
+        // path checks its memory cache and decodes the bytes locally; it never downloads a stripped size.
+        ImageLocation inlineThumb = request.thumbLocation;
+        if (inlineThumb == null || !(inlineThumb.photoSize instanceof TLRPC.TL_photoStrippedSize)
+                || !isLightweightStrippedThumb(inlineThumb.photoSize.bytes)
+                || request.parent == null || request.parent.type == MessageObject.TYPE_PAID_MEDIA
+                || request.parent.messageOwner == null || request.parent.messageOwner.media instanceof TLRPC.TL_messageMediaPaidMedia
+                || request.parent.messageOwner.rich_message != null) {
+            // Paid/rich media can share special stripped keys. Never substitute another media item's thumbnail.
+            inlineThumb = null;
+        }
+        GradientDrawable placeholder = new GradientDrawable();
+        placeholder.setColor(ColorUtils.setAlphaComponent(getThemedColor(Theme.key_chats_message), 40));
+        placeholder.setCornerRadius(request.radius);
+        // Use the ordinary ref-counted image cache, isolated from other accounts and edited contents.
+        // A primary stripped request has no secondary location and cannot fall back to a remote image.
+        String inlineFilter = null;
+        if (inlineThumb != null) {
+            byte[] bytes = inlineThumb.photoSize.bytes;
+            inlineFilter = request.thumbFilter + "_m33thumb_" + request.parent.currentAccount + "_"
+                    + request.parent.getDialogId() + "_" + request.parent.messageOwner.edit_date + "_"
+                    + Utilities.bytesToHex(Utilities.computeSHA256(bytes));
+        }
+        receiver.setImage(inlineThumb, inlineFilter, placeholder, 0, null, request.parent, 0);
+    }
+
+    private static boolean isLightweightStrippedThumb(byte[] bytes) {
+        // Telegram's stripped JPEG header stores the two decoded dimensions in bytes 1 and 2.
+        if (bytes == null || bytes.length < 4 || bytes.length > 16 * 1024) {
+            return false;
+        }
+        int height = bytes[1] & 0xff;
+        int width = bytes[2] & 0xff;
+        return height > 0 && height <= 64 && width > 0 && width <= 64;
+    }
+
+    private void refreshListThumbnailOptimization() {
+        boolean optimized = shouldOptimizeListThumbnails();
+        if (!optimized && !listThumbsOptimized) {
+            return;
+        }
+        boolean matching = listThumbnailRequestsMatchRow() && thumbsCount > 0;
+        if (optimized == listThumbsOptimized) {
+            if (optimized && listThumbRequestMask != 0 && !matching) {
+                // A detached/recycled view may still hold the previous row's backup.
+                for (int i = 0; i < thumbImage.length; i++) {
+                    clearListThumbnail(i);
+                }
+                clearSavedListThumbnailRequests();
+                listThumbRequestMask = 0;
+            }
+            return;
+        }
+        listThumbsOptimized = optimized;
+        listThumbRequestMask = 0;
+        for (int i = 0; i < thumbImage.length; i++) {
+            ListThumbRequest request = matching ? listThumbRequests[i] : null;
+            if (request != null) {
+                listThumbRequestMask |= 1 << i;
+                applyListThumbnail(i, request);
+            } else {
+                clearListThumbnail(i);
+            }
+        }
+        if (!matching) {
+            clearSavedListThumbnailRequests();
+        }
+    }
+
     public void updateMessageThumbs() {
         if (message == null) {
             return;
@@ -5906,7 +6109,9 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 drawSpoiler[index] = message.hasMediaSpoilers();
                 int size = message.type == MessageObject.TYPE_PHOTO && selectedThumb != null ? selectedThumb.size : 0;
                 String filter = message.hasMediaSpoilers() ? "5_5_b" : "20_20";
-                thumbImage[index].setImage(ImageLocation.getForObject(selectedThumb, photoThumbsObject), filter, ImageLocation.getForObject(smallThumb, photoThumbsObject), filter, size, null, message, 0);
+                bindListThumbnail(index, ImageLocation.getForObject(selectedThumb, photoThumbsObject), filter,
+                        ImageLocation.getForObject(smallThumb, photoThumbsObject), filter, size, message,
+                        message.isRoundVideo() ? dp(18) : dp(2));
                 thumbImage[index].setRoundRadius(message.isRoundVideo() ? dp(18) : dp(2));
                 setThumbRound(index, message.getRoundVideoTimeline(RoundVideoTimeline.DEFAULT_TIMEBASE));
                 needEmoji = false;
@@ -5963,7 +6168,8 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 drawSpoiler[index] = false;
                 int size = !isVideo && selectedThumb != null ? selectedThumb.size : 0;
                 String filter = "20_20";
-                thumbImage[index].setImage(ImageLocation.getForObject(selectedThumb, object), filter, ImageLocation.getForObject(smallThumb, object), filter, size, null, message, 0);
+                bindListThumbnail(index, ImageLocation.getForObject(selectedThumb, object), filter,
+                        ImageLocation.getForObject(smallThumb, object), filter, size, message, dp(2));
                 thumbImage[index].setRoundRadius(dp(2));
                 setThumbRound(index, null);
                 needEmoji = false;
@@ -5981,7 +6187,8 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 drawSpoiler[index] = true;
                 int size = 0;
                 String filter = "2_2_b";
-                thumbImage[index].setImage(ImageLocation.getForObject(thumb, message.messageOwner), filter, null, null, size, null, message, 0);
+                bindListThumbnail(index, ImageLocation.getForObject(thumb, message.messageOwner), filter,
+                        null, null, size, message, dp(2));
                 thumbImage[index].setRoundRadius(dp(2));
                 setThumbRound(index, null);
                 needEmoji = false;

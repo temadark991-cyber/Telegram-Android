@@ -264,5 +264,5 @@
     <string name="RemindDayAt">\'Отправить\' d MMM \'в\' HH:mm</string>
     <string name="RemindDayYearAt">\'Напомнить\' d MMM yyyy \'в\' HH:mm</string>
     <string name="ModBackgroundOptimization">Оптимизация производительности</string>
-    <string name="ModBackgroundOptimizationInfo">Использует статичные аватарки в списке чатов, откладывает предварительную загрузку историй до их открытия и останавливает пустой цикл анимации в фоне. Уведомления и звонки продолжают работать.</string>
+    <string name="ModBackgroundOptimizationInfo">Использует статичные аватарки и облегчённые миниатюры сообщений в списке чатов, откладывает предварительную загрузку историй до их открытия и останавливает пустой цикл анимации в фоне. Уведомления и звонки продолжают работать.</string>
 </resources>
