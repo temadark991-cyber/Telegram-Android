@@ -94,8 +94,10 @@
 
     <application
         android:name="org.telegram.messenger.ApplicationLoader"
-        android:allowBackup="true"
-        android:restoreAnyVersion="true"
+        android:allowBackup="${modAllowBackup}"
+        android:restoreAnyVersion="${modAllowBackup}"
+        android:fullBackupContent="${modFullBackupContent}"
+        android:dataExtractionRules="${modDataExtractionRules}"
         android:backupAgent=".BackupAgent"
         android:hardwareAccelerated="true"
         android:largeHeap="true"

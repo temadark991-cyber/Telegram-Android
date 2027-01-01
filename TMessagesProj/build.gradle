@@ -166,6 +166,11 @@ android {
     defaultConfig {
         minSdk 23
         buildConfigField "boolean", "PRIVATE_MOD", privateMod
+        manifestPlaceholders.putAll([
+            modAllowBackup: privateMod == "true" ? "false" : "true",
+            modFullBackupContent: privateMod == "true" ? "false" : "true",
+            modDataExtractionRules: privateMod == "true" ? "@xml/private_mod_data_extraction_rules" : "@null"
+        ])
 
         vectorDrawables.generatedDensities = ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi']
 
