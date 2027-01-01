@@ -299,6 +299,14 @@ jobs:
           fi
           run_gradle "Standalone task graph" --dry-run :TMessagesProj_AppStandalone:assembleAfatStandalone
           grep -Eq '^:TMessagesProj_AppStandalone:assembleAfatStandalone SKIPPED$' "$work/gradle.log"
+          # Official google-services 4.5.0 registers variants only for application/dynamic-feature, not Android libraries.
+          app_google_tasks="$(grep -c '^:TMessagesProj_AppStandalone:processAfatStandaloneGoogleServices SKIPPED$' "$work/gradle.log" || true)"
+          lib_google_tasks="$(grep -c '^:TMessagesProj:process[^ ]*GoogleServices SKIPPED$' "$work/gradle.log" || true)"
+          if [[ "$app_google_tasks" != 1 || "$lib_google_tasks" != 0 ]]; then
+            echo "Unexpected Google Services task graph (app=$app_google_tasks, library=$lib_google_tasks)" >&2
+            exit 1
+          fi
+          echo "Google Services task graph verified: standalone=1, library=0"
           run_gradle "Standalone ARM64 assembly" :TMessagesProj_AppStandalone:assembleAfatStandalone
           # Check actual AGP-generated source/Google resources, not just input JSON.
           python3 - <<'PY'
@@ -313,21 +321,44 @@ jobs:
               "project_id": "synthetic-foreground.invalid",
               "google_storage_bucket": "synthetic-foreground.invalid",
           }
-          for module, variant in (("TMessagesProj", "release"), ("TMessagesProj_AppStandalone", "afatStandalone")):
+          # Exact inputs are checked by the reviewed source guard before Gradle. Check again afterwards.
+          raw_fixture = Path("TMessagesProj/config/mod-no-push/google-services.fixture.json").read_bytes()
+          for p in (Path("TMessagesProj/google-services.json"), Path("TMessagesProj_AppStandalone/google-services.json")):
+              if p.read_bytes() != raw_fixture:
+                  sys.exit("Google config changed during the foreground build")
+          # Source artifact: google-services-4.5.0-sources.jar, SHA256
+          # 60f4cc6831122de752f8c506edf9fd9085539a2922d1b4bbb4c70add4b60c0c5.
+          # The library plugin has no variant tasks/output in this exact version.
+          # GoogleServicesTask generates all six fixture keys for the standalone app only.
+          forbidden = {"default_web_client_id", "firebase_database_url", "ga_trackingId", "google_maps_key", "recaptcha_site_key"}
+          controlled = set(fixture) | forbidden
+          for module, variant in (("TMessagesProj", None), ("TMessagesProj_AppStandalone", "afatStandalone")):
               build = Path(module) / "build"
-              gmp_id = build / "gmpAppId" / (variant + ".txt")
-              if not gmp_id.is_file() or gmp_id.read_text().strip() != fixture["google_app_id"]:
-                  sys.exit("Generated Google app identifier mismatch: " + module)
+              identifiers = sorted(p for p in (build / "gmpAppId").rglob("*.txt") if p.is_file())
+              expected_id = build / "gmpAppId" / (variant + ".txt") if variant else None
               matching = []
-              for p in (build / "generated").rglob("values.xml"):
+              wrong = 0
+              for p in sorted((build / "generated").rglob("values.xml")):
                   try:
-                      values = {e.get("name"): e.text or "" for e in ET.parse(p).getroot().findall("string")}
+                      entries = [(e.get("name"), e.text or "") for e in ET.parse(p).getroot().findall("string") if e.get("name") in controlled]
                   except ET.ParseError:
+                      sys.exit("Malformed generated resource XML: " + str(p.relative_to(build)))
+                  if not entries:
                       continue
-                  if "google_app_id" in values:
-                      matching.append(values)
-              if not matching or any(any(v.get(k) != val for k, val in fixture.items()) or v.get("default_web_client_id") for v in matching):
-                  sys.exit("Generated Google resources are not exclusively the reviewed synthetic fixture: " + module)
+                  values = dict(entries)
+                  matching.append(p)
+                  if len(values) != len(entries) or values != fixture:
+                      wrong += 1
+              id_matches = bool(expected_id and identifiers == [expected_id] and expected_id.read_text().strip() == fixture["google_app_id"])
+              # Do not log any identifier or resource value, even on failure.
+              print(f"Generated Google provenance {module}: id_files={len(identifiers)}, expected_id_match={id_matches}, candidate_xml={len(matching)}, nonfixture_xml={wrong}")
+              for p in (identifiers + matching)[:8]:
+                  print("  generated path: " + str(p.relative_to(build)))
+              if variant is None:
+                  if identifiers or matching:
+                      sys.exit("Unexpected Google-generated output in Android library")
+              elif not id_matches or not matching or wrong:
+                  sys.exit("Generated standalone Google resources do not exactly match the reviewed synthetic fixture")
           configs = [p.read_text() for p in (Path("TMessagesProj/build/generated")).rglob("BuildConfig.java") if "package org.telegram.messenger;" in p.read_text()]
           if len(configs) != 1:
               sys.exit("Expected exactly one generated library BuildConfig")
