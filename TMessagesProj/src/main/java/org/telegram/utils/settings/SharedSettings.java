@@ -41,6 +41,9 @@ public final class SharedSettings {
     public static final BooleanSetting hideOutgoingTyping =
         BooleanSetting.of("mod_hide_outgoing_typing", false);
 
+    public static final BooleanSetting confirmOutgoingCall =
+        BooleanSetting.of("mod_confirm_outgoing_call", false);
+
     private static boolean isGalaxyM33(String manufacturer, String model) {
         return "samsung".equalsIgnoreCase(manufacturer) &&
             ("SM-M336B".equalsIgnoreCase(model) || "SM-M336B/DS".equalsIgnoreCase(model) ||

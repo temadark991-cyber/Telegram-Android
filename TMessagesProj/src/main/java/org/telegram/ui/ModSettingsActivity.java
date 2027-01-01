@@ -19,6 +19,7 @@ import java.util.ArrayList;
 public class ModSettingsActivity extends UniversalFragment {
 
     private static final int ID_HIDE_OUTGOING_TYPING = 1;
+    private static final int ID_CONFIRM_OUTGOING_CALL = 2;
 
     @Override
     public boolean onFragmentCreate() {
@@ -61,14 +62,26 @@ public class ModSettingsActivity extends UniversalFragment {
         }
         items.add(UItem.asCheck(ID_HIDE_OUTGOING_TYPING, getString(R.string.ModHideOutgoingTyping)).setChecked(SharedSettings.hideOutgoingTyping.get()));
         items.add(UItem.asShadow(getString(R.string.ModHideOutgoingTypingInfo)));
+        items.add(UItem.asCheck(ID_CONFIRM_OUTGOING_CALL, getString(R.string.ModConfirmOutgoingCall)).setChecked(SharedSettings.confirmOutgoingCall.get()));
+        items.add(UItem.asShadow(getString(R.string.ModConfirmOutgoingCallInfo)));
     }
 
     @Override
     protected void onClick(UItem item, View view, int position, float x, float y) {
-        if (BuildConfig.PRIVATE_MOD && item.id == ID_HIDE_OUTGOING_TYPING) {
-            SharedSettings.hideOutgoingTyping.toggle();
-            listView.adapter.update(true);
+        if (!BuildConfig.PRIVATE_MOD) {
+            return;
         }
+        switch (item.id) {
+            case ID_HIDE_OUTGOING_TYPING:
+                SharedSettings.hideOutgoingTyping.toggle();
+                break;
+            case ID_CONFIRM_OUTGOING_CALL:
+                SharedSettings.confirmOutgoingCall.toggle();
+                break;
+            default:
+                return;
+        }
+        listView.adapter.update(true);
     }
 
     @Override

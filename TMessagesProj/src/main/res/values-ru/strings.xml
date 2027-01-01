@@ -276,4 +276,9 @@
     <string name="ModSettingsInfo">Локальные настройки чатов и звонков</string>
     <string name="ModHideOutgoingTyping">Скрывать набор текста</string>
     <string name="ModHideOutgoingTypingInfo">На этом устройстве не отправлять индикатор набора текста во всех аккаунтах. Отправка сообщений, запись, загрузка, звонки и отметки о прочтении работают как обычно.</string>
+    <string name="ModConfirmOutgoingCall">Подтверждать личные звонки</string>
+    <string name="ModConfirmOutgoingCallInfo">Спрашивать перед началом нового личного голосового или видеозвонка на этом устройстве. Входящие, текущие и групповые звонки не меняются.</string>
+    <string name="ModConfirmVoiceCall">Начать голосовой звонок?</string>
+    <string name="ModConfirmVideoCall">Начать видеозвонок?</string>
+    <string name="ModConfirmCallTo">Позвонить %1$s?</string>
 </resources>

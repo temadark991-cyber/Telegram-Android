@@ -12340,4 +12340,9 @@
     <string name="ModSettingsInfo">Local options for chats and calls</string>
     <string name="ModHideOutgoingTyping">Hide Typing Indicator</string>
     <string name="ModHideOutgoingTypingInfo">On this device, do not send the text typing indicator in any account. Sending messages, recording, uploads, calls and read receipts work as usual.</string>
+    <string name="ModConfirmOutgoingCall">Confirm Personal Calls</string>
+    <string name="ModConfirmOutgoingCallInfo">Ask before starting a new one-to-one voice or video call on this device. Incoming, ongoing and group calls are unaffected.</string>
+    <string name="ModConfirmVoiceCall">Start a voice call?</string>
+    <string name="ModConfirmVideoCall">Start a video call?</string>
+    <string name="ModConfirmCallTo">Call %1$s?</string>
 </resources>

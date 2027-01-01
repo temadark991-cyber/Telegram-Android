@@ -10,6 +10,7 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.InputType;
@@ -25,6 +26,7 @@ import android.widget.Toast;
 import org.telegram.messenger.AccountInstance;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.ContactsController;
@@ -52,13 +54,16 @@ import org.telegram.ui.Cells.TextCheckCell;
 import org.telegram.ui.Components.AlertsCreator;
 import org.telegram.ui.Components.BetterRatingView;
 import org.telegram.ui.Components.EditTextBoldCursor;
+import org.telegram.ui.Components.ForegroundDetector;
 import org.telegram.ui.Components.JoinCallAlert;
 import org.telegram.ui.Components.JoinCallByUrlAlert;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.GroupCallActivity;
 import org.telegram.ui.LaunchActivity;
+import org.telegram.utils.settings.SharedSettings;
 
 import java.io.File;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
@@ -73,7 +78,21 @@ public class VoIPHelper {
 
 	private static final int VOIP_SUPPORT_ID = 4244000;
 
+	// These weak references are used only on the UI thread, never keeping an activity alive.
+	private static WeakReference<AlertDialog> pendingDirectCallConfirmation = new WeakReference<>(null);
+	private static WeakReference<Activity> pendingDirectCallActivity = new WeakReference<>(null);
+
 	public static void startCall(TLGen_User user, boolean videoCall, boolean canVideoCall, final Activity activity, TLGen_UserFull userFull, AccountInstance accountInstance) {
+		startCall(user, videoCall, canVideoCall, activity, userFull, accountInstance, false);
+	}
+
+	private static void startCall(TLGen_User user, boolean videoCall, boolean canVideoCall, final Activity activity, TLGen_UserFull userFull, AccountInstance accountInstance, boolean confirmed) {
+		if (needsDirectCallConfirmation(user, confirmed) &&
+				(Looper.myLooper() != Looper.getMainLooper() || !isCallActivityUsable(activity) || accountInstance == null ||
+						accountInstance.getCurrentAccount() != UserConfig.selectedAccount ||
+						accountInstance.getUserConfig().getClientUserId() == 0)) {
+			return;
+		}
 		if (accountInstance == null ? MessagesController.getInstance(UserConfig.selectedAccount).isFrozen() : accountInstance.getMessagesController().isFrozen()) {
 			AccountFrozenAlert.show(accountInstance == null ? UserConfig.selectedAccount : accountInstance.getCurrentAccount());
 			return;
@@ -112,12 +131,120 @@ public class VoIPHelper {
 				permissions.add(Manifest.permission.CAMERA);
 			}
 			if (permissions.isEmpty()) {
-				initiateCall(user, null, null, videoCall, canVideoCall, false, null, activity, null, accountInstance);
+				confirmOrInitiateDirectCall(user, videoCall, canVideoCall, activity, userFull, accountInstance, confirmed);
 			} else {
 				activity.requestPermissions(permissions.toArray(new String[0]), videoCall ? 102 : 101);
 			}
 		} else {
+			confirmOrInitiateDirectCall(user, videoCall, canVideoCall, activity, userFull, accountInstance, confirmed);
+		}
+	}
+
+	private static boolean needsDirectCallConfirmation(TLGen_User user, boolean confirmed) {
+		return BuildConfig.PRIVATE_MOD && !confirmed && user != null &&
+				SharedSettings.confirmOutgoingCall.get() && VoIPService.getSharedInstance() == null &&
+				VoIPService.callIShouldHavePutIntoIntent == null;
+	}
+
+	private static boolean isCallActivityUsable(Activity activity) {
+		return activity != null && !activity.isFinishing() && !activity.isDestroyed() && !activity.isChangingConfigurations();
+	}
+
+	private static boolean isLiveCallActivity(Activity activity) {
+		ForegroundDetector foreground = ForegroundDetector.getInstance();
+		if (!isCallActivityUsable(activity) || (Build.VERSION.SDK_INT >= 26 && activity.isInPictureInPictureMode()) ||
+				activity.getWindow() == null || !activity.getWindow().getDecorView().isAttachedToWindow() ||
+				foreground == null || !foreground.isForeground()) {
+			return false;
+		}
+		// Permission results may arrive before onResume; an attached, started activity is sufficient
+		// in that transition, but do not show a dialog over a different resumed activity.
+		Activity resumed = foreground.getForegroundActivity();
+		return resumed == activity || (resumed == null &&
+				activity.getWindow().getDecorView().getWindowVisibility() == View.VISIBLE);
+	}
+
+	private static void clearDirectCallConfirmation(AlertDialog dialog) {
+		if (pendingDirectCallConfirmation.get() == dialog) {
+			pendingDirectCallConfirmation.clear();
+			pendingDirectCallActivity.clear();
+		}
+	}
+
+	private static void confirmOrInitiateDirectCall(TLGen_User user, boolean videoCall, boolean canVideoCall, Activity activity,
+			TLGen_UserFull userFull, AccountInstance accountInstance, boolean confirmed) {
+		// Existing/pending calls keep their existing reopen/switch behaviour. Permission callbacks
+		// reach this method only after the required permissions have actually been granted.
+		if (!needsDirectCallConfirmation(user, confirmed)) {
 			initiateCall(user, null, null, videoCall, canVideoCall, false, null, activity, null, accountInstance);
+			return;
+		}
+		if (Looper.myLooper() != Looper.getMainLooper() || !isLiveCallActivity(activity) || accountInstance == null) {
+			return;
+		}
+		final int account = accountInstance.getCurrentAccount();
+		final long accountUserId = accountInstance.getUserConfig().getClientUserId();
+		if (account != UserConfig.selectedAccount || accountUserId == 0) {
+			return;
+		}
+
+		AlertDialog previous = pendingDirectCallConfirmation.get();
+		if (previous != null && previous.isShowing()) {
+			if (pendingDirectCallActivity.get() == activity) {
+				return;
+			}
+			clearDirectCallConfirmation(previous);
+			try {
+				previous.dismiss();
+			} catch (Exception e) {
+				FileLog.e(e);
+			}
+		}
+
+		final long userId = user.id;
+		String name = ContactsController.formatName(user);
+		if (TextUtils.isEmpty(name)) {
+			name = LocaleController.getString(R.string.HiddenName);
+		}
+		AlertDialog confirmation = new AlertDialog.Builder(activity)
+				.setTitle(LocaleController.getString(videoCall ? R.string.ModConfirmVideoCall : R.string.ModConfirmVoiceCall))
+				.setMessage(LocaleController.formatString(R.string.ModConfirmCallTo, name))
+				.setNegativeButton(LocaleController.getString(R.string.Cancel), null)
+				.setPositiveButton(LocaleController.getString(videoCall ? R.string.VideoCall : R.string.Call), (dialog, which) -> {
+					// A stale, dismissed or already confirmed dialog can never start a call.
+					if (pendingDirectCallConfirmation.get() != dialog) {
+						return;
+					}
+					clearDirectCallConfirmation(dialog);
+					if (!isLiveCallActivity(activity) || UserConfig.selectedAccount != account ||
+							accountInstance.getUserConfig().getClientUserId() != accountUserId ||
+							VoIPService.getSharedInstance() != null || VoIPService.callIShouldHavePutIntoIntent != null) {
+						return;
+					}
+					TLGen_User currentUser = accountInstance.getMessagesController().getUser(userId);
+					if (currentUser == null) {
+						currentUser = user;
+					}
+					if (currentUser.id != userId) {
+						return;
+					}
+					TLGen_UserFull currentUserFull = accountInstance.getMessagesController().getUserFull(userId);
+					// Re-run the ordinary privacy, connection and permission checks with a one-shot confirmation.
+					startCall(currentUser, videoCall, canVideoCall, activity,
+							currentUserFull != null ? currentUserFull : userFull, accountInstance, true);
+				})
+				.create();
+		confirmation.setCanceledOnTouchOutside(true);
+		confirmation.setOnDismissListener(dialog -> clearDirectCallConfirmation(confirmation));
+		pendingDirectCallConfirmation = new WeakReference<>(confirmation);
+		pendingDirectCallActivity = new WeakReference<>(activity);
+		try {
+			confirmation.show();
+		} catch (Exception e) {
+			FileLog.e(e);
+		}
+		if (!confirmation.isShowing()) {
+			clearDirectCallConfirmation(confirmation);
 		}
 	}
 
