@@ -362,7 +362,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 return;
             }
             if (listThumbsOptimized) {
-                int color = ColorUtils.setAlphaComponent(getThemedColor(Theme.key_chats_message), 40);
+                int color = ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_chats_message, resourcesProvider), 40);
                 for (ImageReceiver receiver : thumbImage) {
                     Drawable placeholder = receiver.getStaticThumb();
                     if (placeholder instanceof GradientDrawable) {
@@ -6026,7 +6026,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             inlineThumb = null;
         }
         GradientDrawable placeholder = new GradientDrawable();
-        placeholder.setColor(ColorUtils.setAlphaComponent(getThemedColor(Theme.key_chats_message), 40));
+        placeholder.setColor(ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_chats_message, resourcesProvider), 40));
         placeholder.setCornerRadius(radius);
         // Existing ImageLoader decodes the stripped bytes locally, with no secondary or remote fallback.
         String inlineFilter = null;
