@@ -267,6 +267,89 @@ jobs:
             path.chmod(0o600)
         print("Private compile configuration validated (no credential values printed)")
         PY
+    - name: Verify exact recursive native source and toolchain before C++ compilation
+      working-directory: source
+      shell: bash
+      run: |
+        set -euo pipefail
+        set +x
+        umask 077
+        mkdir -p "$RUNNER_TEMP/m33-native-proof"
+        python3 - <<'PY'
+        import hashlib,json,os,re,struct,subprocess,sys
+        from pathlib import Path
+        def require(ok,message):
+            if not ok: sys.exit(message)
+        def cmd(*args): return subprocess.check_output(args,stderr=subprocess.DEVNULL,text=True).strip()
+        def sha(path):
+            h=hashlib.sha256()
+            with Path(path).open('rb') as f:
+                for chunk in iter(lambda:f.read(1024*1024),b''): h.update(chunk)
+            return h.hexdigest()
+        root=Path.cwd().resolve();repo=os.environ['REVIEWED_SOURCE_REPO'];source=os.environ['REVIEWED_SOURCE_SHA']
+        require(repo=='temadark991-cyber/Telegram-Android' and source=='01ce93eda1373ac395c03c1887d30bec186b8166','Wrong source pin')
+        require(cmd('git','rev-parse','HEAD')==source and cmd('git','rev-parse','HEAD^{tree}')=='7a0f1746d601dcddea3f9238b1d05a49551031cf','Wrong source commit/tree')
+        require(cmd('git','rev-parse','HEAD:TMessagesProj/jni')=='1a0c13d74bd8e3137a1b885fdedb18812fecb18d','Wrong native tree')
+        require(subprocess.run(['git','diff','--quiet','--','TMessagesProj/jni']).returncode==0,'Native tracked inputs changed')
+        status=subprocess.check_output(['git','submodule','status','--recursive'],text=True,stderr=subprocess.DEVNULL)
+        # Actual run 53133493470 checked out 27 recursive gitlinks; upstream .gitmodules
+        # intentionally marks exactly these two test262 suites update=none. They are
+        # not native input. Record both exclusions and verify exact parent gitlinks.
+        excluded={
+         'TMessagesProj/jni/twidget/nova-safe/tests/test262':('d53ebc8b1931d9f1541e43d59650776e4b766248','TMessagesProj/jni/twidget/nova-safe','tests/test262','868fb35330bfa16c9bd5706cbe09051c6fc959e7'),
+         'TMessagesProj/jni/twidget/widget-sandbox/packages/ios/Sources/CQuickJS/quickjs/test262':('5ef1e5723be95296f36afb0386676fed0205869c','TMessagesProj/jni/twidget/widget-sandbox/packages/ios/Sources/CQuickJS/quickjs','test262','91828e05a1c8d8a3dc5558c7dd9305bc2770c3dc')}
+        records=[];skipped=set()
+        for line in status.splitlines():
+            m=re.fullmatch(r'([ +\-U])([0-9a-f]{40}) ([^ ]+)(?: \(.*\))?',line)
+            require(bool(m),'Invalid recursive gitlink status record')
+            state,commit,path=m.groups();raw_path=root/path;p=raw_path.resolve();require(p.is_relative_to(root) and not raw_path.is_symlink(),'Recursive gitlink path escapes source or is a link')
+            if state=='-':
+                require(path in excluded and commit==excluded[path][0], 'Unexpected uninitialized recursive gitlink: '+path)
+                _,parent,relative,modules_blob=excluded[path];parent_path=root/parent
+                require(cmd('git','-C',str(parent_path),'ls-tree','HEAD','--',relative)==f'160000 commit {commit}\t{relative}','Excluded test gitlink differs')
+                require(cmd('git','-C',str(parent_path),'hash-object','.gitmodules')==modules_blob,'Excluded test .gitmodules differs')
+                require(cmd('git','-C',str(parent_path),'config','-f','.gitmodules','--get','submodule.'+relative+'.update')=='none','Excluded test is not upstream update=none')
+                require(not p.exists() or (p.is_dir() and not p.is_symlink() and not any(p.iterdir())),'Excluded test contains unexpected files')
+                skipped.add(path);records.append((path,commit,'upstream-test262-update-none'));continue
+            require(state==' ' and path not in excluded,'Mismatched or unexpectedly initialized recursive gitlink: '+path)
+            require(cmd('git','-C',str(p),'rev-parse','HEAD')==commit,'Wrong native submodule state')
+            require(not cmd('git','-C',str(p),'status','--porcelain','--untracked-files=no'),'Dirty tracked submodule: '+path)
+            records.append((path,commit,'checked-out'))
+        require(len(records)==29 and len({r[0] for r in records})==29 and skipped==set(excluded),'Unexpected recursive gitlink set')
+        submodules=hashlib.sha256(json.dumps(sorted(records),separators=(',',':')).encode()).hexdigest()
+        sdk=Path(os.environ.get('ANDROID_HOME') or os.environ['ANDROID_SDK_ROOT']).resolve();ndk=sdk/'ndk/27.2.12479018';cmake=sdk/'cmake/3.22.1';binpath=ndk/'toolchains/llvm/prebuilt/linux-x86_64/bin'
+        require(re.search(r'^Pkg.Revision\s*=\s*27\.2\.12479018\s*$',(ndk/'source.properties').read_text(),re.M),'NDK revision mismatch')
+        require(cmd(str(cmake/'bin/cmake'),'--version').splitlines()[0]=='cmake version 3.22.1','CMake version mismatch')
+        require((sdk/'platforms/android-36/android.jar').is_file() and (sdk/'build-tools/36.0.0/aapt2').is_file(),'SDK missing')
+        require('gradle-9.9.2-' in Path('gradle/wrapper/gradle-wrapper.properties').read_text(),'Gradle wrapper mismatch')
+        require("classpath 'com.android.tools.build:gradle:9.5.2'" in Path('build.gradle').read_text(),'AGP mismatch')
+        require('version "17' in subprocess.check_output(['java','-version'],stderr=subprocess.STDOUT,text=True),'JDK mismatch')
+        inputs={n:cmd('git','hash-object',n) for n in ('build.gradle','settings.gradle','gradle/wrapper/gradle-wrapper.properties','.gitmodules','TMessagesProj/jni/CMakeLists.txt','TMessagesProj/build.gradle','TMessagesProj_AppStandalone/build.gradle','gradle.properties')}
+        require(inputs['TMessagesProj/jni/CMakeLists.txt']=='607006ba680dce0814323ba6c6e354cf50f43728','Native CMakeLists changed')
+        toolchain={'ndk':'27.2.12479018','cmake':'3.22.1','sdk':'36','build_tools':'36.0.0','gradle':'9.9.2','agp':'9.5.2','jdk_major':17,'clang_sha256':sha(binpath/'clang'),'strip_sha256':sha(binpath/'llvm-strip'),'readelf_sha256':sha(binpath/'llvm-readelf'),'cmake_sha256':sha(cmake/'bin/cmake'),'ninja_sha256':sha(cmake/'bin/ninja')}
+        expected={'schema':1,'source_repo':repo,'source_sha':source,'source_tree':'7a0f1746d601dcddea3f9238b1d05a49551031cf','native_tree':'1a0c13d74bd8e3137a1b885fdedb18812fecb18d','submodules_sha256':submodules,'submodule_count':len(records),'inputs':inputs,'toolchain':toolchain,'variant':'standalone','cmake_build_type':'RelWithDebInfo','abi':'arm64-v8a','android_platform':'android-23','android_stl':'c++_static','targets':['tmessages.49','twidget'],'strip_mode':'--strip-unneeded'}
+        LIBS=('libtmessages.49.so','libtwidget.so')
+        sysroot=ndk/'toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/23'
+        require(sysroot.is_dir(),'NDK arm64 API-23 sysroot absent')
+        allowed_needed={p.name for p in sysroot.glob('*.so')}|set(LIBS)
+        def elf_info(path):
+            p=Path(path);require(p.is_file() and not p.is_symlink() and 0<p.stat().st_size<=300*1024*1024,'Invalid native binary file')
+            data=p.read_bytes();require(data[:7]==b'\x7fELF\x02\x01\x01' and len(data)>=64,'Invalid ELF64 LE header')
+            require(struct.unpack_from('<HHI',data,16)==(3,183,1),'Not AArch64 shared ELF')
+            phoff=struct.unpack_from('<Q',data,32)[0];phentsize,phnum=struct.unpack_from('<HH',data,54)
+            require(phentsize==56 and 0<phnum<128 and phoff+phentsize*phnum<=len(data),'Invalid ELF program headers')
+            al=[struct.unpack_from('<Q',data,phoff+i*phentsize+48)[0] for i in range(phnum) if struct.unpack_from('<I',data,phoff+i*phentsize)[0]==1]
+            require(al and all(a>=16384 and a&(a-1)==0 for a in al),'Missing 16KiB ELF LOAD alignment')
+            dyn=cmd(str(binpath/'llvm-readelf'),'-d',str(p));soname=re.findall(r'\(SONAME\).*?\[([^]]+)\]',dyn);needed=re.findall(r'\(NEEDED\).*?\[([^]]+)\]',dyn)
+            print('ELF check',p.name,'SONAME match=',soname==[p.name],'needed=',sorted(needed),'min_load_align=',min(al))
+            require(soname==[p.name] and needed and len(needed)==len(set(needed)) and set(needed)<=allowed_needed,'Unexpected ELF SONAME/DT_NEEDED')
+            require('(RPATH)' not in dyn and '(RUNPATH)' not in dyn,'Unexpected ELF runtime search path')
+            return {'name':p.name,'size':len(data),'sha256':hashlib.sha256(data).hexdigest(),'soname':soname[0],'needed':sorted(needed),'min_load_align':min(al)}
+
+        pre=Path(os.environ['RUNNER_TEMP'])/'m33-native-proof/prebuild-provenance.json'
+        pre.write_text(json.dumps(expected,sort_keys=True,separators=(',',':'))+'\n')
+        print('Native prebuild provenance PASS:',len(records),'pinned recursive gitlinks (27 checked out, 2 upstream test262 exclusions), exact toolchain/source')
+        PY
     - name: Build only reviewed standalone ARM64 native targets and stage audited ELFs
       id: proof
       working-directory: source
@@ -306,6 +389,32 @@ jobs:
             if not (own or dep): sys.exit('Unexpected nonnative or wrong-ABI task: '+task)
         print('Exact native graph only; no Java/dex/R8/sign/package')
         PY
+        # Configure only and verify actual CMake/ABI/NDK/output cache before C++ compilation.
+        ./gradlew "${opts[@]}" ':TMessagesProj:configureCMakeRelWithDebInfo[arm64-v8a]' >"$work/configure.log" 2>&1 || { echo "Native configure-only task failed (raw log withheld)"; exit 1; }
+        python3 - <<'PY'
+        import os,re,sys
+        from pathlib import Path
+        def guard(ok,msg):
+            if not ok: sys.exit(msg)
+        cache_root=Path.cwd().resolve();cache_sdk=Path(os.environ.get('ANDROID_HOME') or os.environ['ANDROID_SDK_ROOT']).resolve();cache_ndk=cache_sdk/'ndk/27.2.12479018';cache_cmake=cache_sdk/'cmake/3.22.1'
+        caches=list(Path('TMessagesProj/.cxx').rglob('CMakeCache.txt'));print('CMake cache count:',len(caches));guard(len(caches)==1,'Expected one native CMake cache')
+        values={}
+        for line in caches[0].read_text().splitlines():
+            m=re.fullmatch(r'([A-Za-z0-9_]+):[^=]+=(.*)',line)
+            if m: values[m.group(1)]=m.group(2)
+        for key,value in {'ANDROID_ABI':'arm64-v8a','ANDROID_PLATFORM':'android-23','ANDROID_STL':'c++_static','CMAKE_BUILD_TYPE':'RelWithDebInfo'}.items():
+            print('CMake exact flag:',key,'match=',values.get(key)==value,'present=',key in values)
+            guard(values.get(key)==value,'Native CMake cache mismatch: '+key)
+        for key,path in {'CMAKE_HOME_DIRECTORY':cache_root/'TMessagesProj/jni','CMAKE_TOOLCHAIN_FILE':cache_ndk/'build/cmake/android.toolchain.cmake','CMAKE_MAKE_PROGRAM':cache_cmake/'bin/ninja'}.items():
+            good=key in values and Path(values[key]).resolve()==path.resolve();print('CMake exact path:',key,'match=',good)
+            guard(good,'Native CMake cache path mismatch: '+key)
+        guard('CMAKE_LIBRARY_OUTPUT_DIRECTORY' in values,'Native CMake library output directory absent')
+        out=Path(values['CMAKE_LIBRARY_OUTPUT_DIRECTORY']).resolve()
+        guard(out.is_relative_to(cache_root/'TMessagesProj/build/intermediates/cxx') and out.name=='arm64-v8a','Unexpected native library output directory')
+        print('CMake actual ARM64/RelWithDebInfo/API23/static STL/toolchain/output configuration verified')
+
+        PY
+        echo 'All source/toolchain/native graph and CMake configuration gates passed; beginning actual C++ compilation'
         ./gradlew "${opts[@]}" :TMessagesProj:externalNativeBuildStandalone >"$work/native.log" 2>&1 || { echo "Native standalone build failed (raw log withheld)"; exit 1; }
         echo "Native-only build completed in $(($(date +%s)-start))s"
         python3 - <<'PY'
@@ -325,14 +434,30 @@ jobs:
         require(cmd('git','rev-parse','HEAD:TMessagesProj/jni')=='1a0c13d74bd8e3137a1b885fdedb18812fecb18d','Wrong native tree')
         require(subprocess.run(['git','diff','--quiet','--','TMessagesProj/jni']).returncode==0,'Native tracked inputs changed')
         status=subprocess.check_output(['git','submodule','status','--recursive'],text=True,stderr=subprocess.DEVNULL)
-        records=[]
+        # Actual run 53133493470 checked out 27 recursive gitlinks; upstream .gitmodules
+        # intentionally marks exactly these two test262 suites update=none. They are
+        # not native input. Record both exclusions and verify exact parent gitlinks.
+        excluded={
+         'TMessagesProj/jni/twidget/nova-safe/tests/test262':('d53ebc8b1931d9f1541e43d59650776e4b766248','TMessagesProj/jni/twidget/nova-safe','tests/test262','868fb35330bfa16c9bd5706cbe09051c6fc959e7'),
+         'TMessagesProj/jni/twidget/widget-sandbox/packages/ios/Sources/CQuickJS/quickjs/test262':('5ef1e5723be95296f36afb0386676fed0205869c','TMessagesProj/jni/twidget/widget-sandbox/packages/ios/Sources/CQuickJS/quickjs','test262','91828e05a1c8d8a3dc5558c7dd9305bc2770c3dc')}
+        records=[];skipped=set()
         for line in status.splitlines():
-            m=re.fullmatch(r' ([0-9a-f]{40}) ([^ ]+)(?: \(.*\))?',line)
-            require(bool(m),'Missing/mismatched recursive submodule')
-            commit,path=m.groups();records.append((path,commit));p=(root/path).resolve()
-            require(p.is_relative_to(root) and cmd('git','-C',str(p),'rev-parse','HEAD')==commit,'Wrong native submodule state')
-            require(not cmd('git','-C',str(p),'status','--porcelain','--untracked-files=no'),'Dirty tracked submodule')
-        require(len(records)>=24 and len({p for p,c in records})==len(records),'Unexpected native submodule set')
+            m=re.fullmatch(r'([ +\-U])([0-9a-f]{40}) ([^ ]+)(?: \(.*\))?',line)
+            require(bool(m),'Invalid recursive gitlink status record')
+            state,commit,path=m.groups();raw_path=root/path;p=raw_path.resolve();require(p.is_relative_to(root) and not raw_path.is_symlink(),'Recursive gitlink path escapes source or is a link')
+            if state=='-':
+                require(path in excluded and commit==excluded[path][0], 'Unexpected uninitialized recursive gitlink: '+path)
+                _,parent,relative,modules_blob=excluded[path];parent_path=root/parent
+                require(cmd('git','-C',str(parent_path),'ls-tree','HEAD','--',relative)==f'160000 commit {commit}\t{relative}','Excluded test gitlink differs')
+                require(cmd('git','-C',str(parent_path),'hash-object','.gitmodules')==modules_blob,'Excluded test .gitmodules differs')
+                require(cmd('git','-C',str(parent_path),'config','-f','.gitmodules','--get','submodule.'+relative+'.update')=='none','Excluded test is not upstream update=none')
+                require(not p.exists() or (p.is_dir() and not p.is_symlink() and not any(p.iterdir())),'Excluded test contains unexpected files')
+                skipped.add(path);records.append((path,commit,'upstream-test262-update-none'));continue
+            require(state==' ' and path not in excluded,'Mismatched or unexpectedly initialized recursive gitlink: '+path)
+            require(cmd('git','-C',str(p),'rev-parse','HEAD')==commit,'Wrong native submodule state')
+            require(not cmd('git','-C',str(p),'status','--porcelain','--untracked-files=no'),'Dirty tracked submodule: '+path)
+            records.append((path,commit,'checked-out'))
+        require(len(records)==29 and len({r[0] for r in records})==29 and skipped==set(excluded),'Unexpected recursive gitlink set')
         submodules=hashlib.sha256(json.dumps(sorted(records),separators=(',',':')).encode()).hexdigest()
         sdk=Path(os.environ.get('ANDROID_HOME') or os.environ['ANDROID_SDK_ROOT']).resolve();ndk=sdk/'ndk/27.2.12479018';cmake=sdk/'cmake/3.22.1';binpath=ndk/'toolchains/llvm/prebuilt/linux-x86_64/bin'
         require(re.search(r'^Pkg.Revision\s*=\s*27\.2\.12479018\s*$',(ndk/'source.properties').read_text(),re.M),'NDK revision mismatch')
@@ -358,23 +483,35 @@ jobs:
             al=[struct.unpack_from('<Q',data,phoff+i*phentsize+48)[0] for i in range(phnum) if struct.unpack_from('<I',data,phoff+i*phentsize)[0]==1]
             require(al and all(a>=16384 and a&(a-1)==0 for a in al),'Missing 16KiB ELF LOAD alignment')
             dyn=cmd(str(binpath/'llvm-readelf'),'-d',str(p));soname=re.findall(r'\(SONAME\).*?\[([^]]+)\]',dyn);needed=re.findall(r'\(NEEDED\).*?\[([^]]+)\]',dyn)
+            print('ELF check',p.name,'SONAME match=',soname==[p.name],'needed=',sorted(needed),'min_load_align=',min(al))
             require(soname==[p.name] and needed and len(needed)==len(set(needed)) and set(needed)<=allowed_needed,'Unexpected ELF SONAME/DT_NEEDED')
             require('(RPATH)' not in dyn and '(RUNPATH)' not in dyn,'Unexpected ELF runtime search path')
             return {'name':p.name,'size':len(data),'sha256':hashlib.sha256(data).hexdigest(),'soname':soname[0],'needed':sorted(needed),'min_load_align':min(al)}
 
+        require(json.loads((Path(os.environ['RUNNER_TEMP'])/'m33-native-proof/prebuild-provenance.json').read_text())==expected,'Source/submodule/toolchain provenance changed during native build')
         require(not list(Path('TMessagesProj/build').rglob('BuildConfig.class')),'Unexpected Java BuildConfig bytecode')
         require(not list(Path('TMessagesProj_AppStandalone/build').rglob('*.apk')),'Unexpected native-stage APK')
-        caches=list(Path('TMessagesProj/.cxx').rglob('CMakeCache.txt'));require(len(caches)==1,'Expected one native CMake cache')
+        import os,re,sys
+        from pathlib import Path
+        def guard(ok,msg):
+            if not ok: sys.exit(msg)
+        cache_root=Path.cwd().resolve();cache_sdk=Path(os.environ.get('ANDROID_HOME') or os.environ['ANDROID_SDK_ROOT']).resolve();cache_ndk=cache_sdk/'ndk/27.2.12479018';cache_cmake=cache_sdk/'cmake/3.22.1'
+        caches=list(Path('TMessagesProj/.cxx').rglob('CMakeCache.txt'));print('CMake cache count:',len(caches));guard(len(caches)==1,'Expected one native CMake cache')
         values={}
         for line in caches[0].read_text().splitlines():
             m=re.fullmatch(r'([A-Za-z0-9_]+):[^=]+=(.*)',line)
             if m: values[m.group(1)]=m.group(2)
-        for key,value in {'ANDROID_ABI':'arm64-v8a','ANDROID_PLATFORM':'android-23','ANDROID_STL':'c++_static','CMAKE_BUILD_TYPE':'RelWithDebInfo'}.items(): require(values.get(key)==value,'Native CMake cache mismatch: '+key)
-        require(Path(values['CMAKE_HOME_DIRECTORY']).resolve()==root/'TMessagesProj/jni','Wrong CMake source')
-        require(Path(values['CMAKE_TOOLCHAIN_FILE']).resolve()==(ndk/'build/cmake/android.toolchain.cmake').resolve(),'Wrong NDK CMake toolchain')
-        require(Path(values['CMAKE_MAKE_PROGRAM']).resolve()==(cmake/'bin/ninja').resolve(),'Wrong Ninja')
+        for key,value in {'ANDROID_ABI':'arm64-v8a','ANDROID_PLATFORM':'android-23','ANDROID_STL':'c++_static','CMAKE_BUILD_TYPE':'RelWithDebInfo'}.items():
+            print('CMake exact flag:',key,'match=',values.get(key)==value,'present=',key in values)
+            guard(values.get(key)==value,'Native CMake cache mismatch: '+key)
+        for key,path in {'CMAKE_HOME_DIRECTORY':cache_root/'TMessagesProj/jni','CMAKE_TOOLCHAIN_FILE':cache_ndk/'build/cmake/android.toolchain.cmake','CMAKE_MAKE_PROGRAM':cache_cmake/'bin/ninja'}.items():
+            good=key in values and Path(values[key]).resolve()==path.resolve();print('CMake exact path:',key,'match=',good)
+            guard(good,'Native CMake cache path mismatch: '+key)
+        guard('CMAKE_LIBRARY_OUTPUT_DIRECTORY' in values,'Native CMake library output directory absent')
         out=Path(values['CMAKE_LIBRARY_OUTPUT_DIRECTORY']).resolve()
-        require(out.is_relative_to(root/'TMessagesProj/build/intermediates/cxx') and out.name=='arm64-v8a','Unexpected native library output directory')
+        guard(out.is_relative_to(cache_root/'TMessagesProj/build/intermediates/cxx') and out.name=='arm64-v8a','Unexpected native library output directory')
+        print('CMake actual ARM64/RelWithDebInfo/API23/static STL/toolchain/output configuration verified')
+
         files={p.name for p in out.glob('*.so') if p.is_file()};require(files==set(LIBS),'Unexpected native outputs: '+str(sorted(files)))
         stage=Path(os.environ['RUNNER_TEMP'])/'m33-native-artifact';require(not stage.exists(),'Unexpected pre-existing artifact stage');stage.mkdir(mode=0o700)
         infos=[]
@@ -392,7 +529,7 @@ jobs:
         for item in infos: print('Verified native ELF:',item['name'],'size=',item['size'],'sha256=',item['sha256'])
         print('Native provenance SHA256:',sha(p),'recursive gitlinks:',len(records))
         PY
-        rm -f "$work/graph.log" "$work/native.log"
+        rm -f "$work/graph.log" "$work/configure.log" "$work/native.log"
     - name: Upload ONLY two audited native libraries and provenance (no APK or logs)
       id: native_upload
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -708,14 +845,30 @@ jobs:
         require(cmd('git','rev-parse','HEAD:TMessagesProj/jni')=='1a0c13d74bd8e3137a1b885fdedb18812fecb18d','Wrong native tree')
         require(subprocess.run(['git','diff','--quiet','--','TMessagesProj/jni']).returncode==0,'Native tracked inputs changed')
         status=subprocess.check_output(['git','submodule','status','--recursive'],text=True,stderr=subprocess.DEVNULL)
-        records=[]
+        # Actual run 53133493470 checked out 27 recursive gitlinks; upstream .gitmodules
+        # intentionally marks exactly these two test262 suites update=none. They are
+        # not native input. Record both exclusions and verify exact parent gitlinks.
+        excluded={
+         'TMessagesProj/jni/twidget/nova-safe/tests/test262':('d53ebc8b1931d9f1541e43d59650776e4b766248','TMessagesProj/jni/twidget/nova-safe','tests/test262','868fb35330bfa16c9bd5706cbe09051c6fc959e7'),
+         'TMessagesProj/jni/twidget/widget-sandbox/packages/ios/Sources/CQuickJS/quickjs/test262':('5ef1e5723be95296f36afb0386676fed0205869c','TMessagesProj/jni/twidget/widget-sandbox/packages/ios/Sources/CQuickJS/quickjs','test262','91828e05a1c8d8a3dc5558c7dd9305bc2770c3dc')}
+        records=[];skipped=set()
         for line in status.splitlines():
-            m=re.fullmatch(r' ([0-9a-f]{40}) ([^ ]+)(?: \(.*\))?',line)
-            require(bool(m),'Missing/mismatched recursive submodule')
-            commit,path=m.groups();records.append((path,commit));p=(root/path).resolve()
-            require(p.is_relative_to(root) and cmd('git','-C',str(p),'rev-parse','HEAD')==commit,'Wrong native submodule state')
-            require(not cmd('git','-C',str(p),'status','--porcelain','--untracked-files=no'),'Dirty tracked submodule')
-        require(len(records)>=24 and len({p for p,c in records})==len(records),'Unexpected native submodule set')
+            m=re.fullmatch(r'([ +\-U])([0-9a-f]{40}) ([^ ]+)(?: \(.*\))?',line)
+            require(bool(m),'Invalid recursive gitlink status record')
+            state,commit,path=m.groups();raw_path=root/path;p=raw_path.resolve();require(p.is_relative_to(root) and not raw_path.is_symlink(),'Recursive gitlink path escapes source or is a link')
+            if state=='-':
+                require(path in excluded and commit==excluded[path][0], 'Unexpected uninitialized recursive gitlink: '+path)
+                _,parent,relative,modules_blob=excluded[path];parent_path=root/parent
+                require(cmd('git','-C',str(parent_path),'ls-tree','HEAD','--',relative)==f'160000 commit {commit}\t{relative}','Excluded test gitlink differs')
+                require(cmd('git','-C',str(parent_path),'hash-object','.gitmodules')==modules_blob,'Excluded test .gitmodules differs')
+                require(cmd('git','-C',str(parent_path),'config','-f','.gitmodules','--get','submodule.'+relative+'.update')=='none','Excluded test is not upstream update=none')
+                require(not p.exists() or (p.is_dir() and not p.is_symlink() and not any(p.iterdir())),'Excluded test contains unexpected files')
+                skipped.add(path);records.append((path,commit,'upstream-test262-update-none'));continue
+            require(state==' ' and path not in excluded,'Mismatched or unexpectedly initialized recursive gitlink: '+path)
+            require(cmd('git','-C',str(p),'rev-parse','HEAD')==commit,'Wrong native submodule state')
+            require(not cmd('git','-C',str(p),'status','--porcelain','--untracked-files=no'),'Dirty tracked submodule: '+path)
+            records.append((path,commit,'checked-out'))
+        require(len(records)==29 and len({r[0] for r in records})==29 and skipped==set(excluded),'Unexpected recursive gitlink set')
         submodules=hashlib.sha256(json.dumps(sorted(records),separators=(',',':')).encode()).hexdigest()
         sdk=Path(os.environ.get('ANDROID_HOME') or os.environ['ANDROID_SDK_ROOT']).resolve();ndk=sdk/'ndk/27.2.12479018';cmake=sdk/'cmake/3.22.1';binpath=ndk/'toolchains/llvm/prebuilt/linux-x86_64/bin'
         require(re.search(r'^Pkg.Revision\s*=\s*27\.2\.12479018\s*$',(ndk/'source.properties').read_text(),re.M),'NDK revision mismatch')
@@ -741,6 +894,7 @@ jobs:
             al=[struct.unpack_from('<Q',data,phoff+i*phentsize+48)[0] for i in range(phnum) if struct.unpack_from('<I',data,phoff+i*phentsize)[0]==1]
             require(al and all(a>=16384 and a&(a-1)==0 for a in al),'Missing 16KiB ELF LOAD alignment')
             dyn=cmd(str(binpath/'llvm-readelf'),'-d',str(p));soname=re.findall(r'\(SONAME\).*?\[([^]]+)\]',dyn);needed=re.findall(r'\(NEEDED\).*?\[([^]]+)\]',dyn)
+            print('ELF check',p.name,'SONAME match=',soname==[p.name],'needed=',sorted(needed),'min_load_align=',min(al))
             require(soname==[p.name] and needed and len(needed)==len(set(needed)) and set(needed)<=allowed_needed,'Unexpected ELF SONAME/DT_NEEDED')
             require('(RPATH)' not in dyn and '(RUNPATH)' not in dyn,'Unexpected ELF runtime search path')
             return {'name':p.name,'size':len(data),'sha256':hashlib.sha256(data).hexdigest(),'soname':soname[0],'needed':sorted(needed),'min_load_align':min(al)}
