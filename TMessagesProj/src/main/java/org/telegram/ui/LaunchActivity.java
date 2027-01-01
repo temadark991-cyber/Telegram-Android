@@ -146,6 +146,7 @@ import org.telegram.messenger.Utilities;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.utils.pip.PipCoordinator;
 import org.telegram.messenger.utils.FrameMetricsOverlayView;
+import org.telegram.messenger.utils.PerformanceTestSession;
 import org.telegram.messenger.utils.LeakDetector;
 import org.telegram.messenger.utils.WindowVisibilityManager;
 import org.telegram.messenger.video.VideoAds;
@@ -400,6 +401,35 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     }
 
     private FrameMetricsOverlayView frameMetricsOverlayView;
+    private boolean performanceTestForeground;
+    private PerformanceTestSession performanceTestSession;
+
+    public boolean startPerformanceTest() {
+        if (Build.VERSION.SDK_INT < 24 || !performanceTestForeground || isFinishing() || isPerformanceTestRunning()) {
+            return false;
+        }
+        PerformanceTestSession session = PerformanceTestSession.start(getWindow());
+        if (session == null) {
+            return false;
+        }
+        performanceTestSession = session;
+        return true;
+    }
+
+    public boolean isPerformanceTestRunning() {
+        return Build.VERSION.SDK_INT >= 24 && performanceTestSession != null && performanceTestSession.isRunning();
+    }
+
+    public String getPerformanceTestReport() {
+        return Build.VERSION.SDK_INT >= 24 && performanceTestSession != null ? performanceTestSession.getReport() : null;
+    }
+
+    public void stopPerformanceTest() {
+        if (Build.VERSION.SDK_INT >= 24 && performanceTestSession != null) {
+            performanceTestSession.stop();
+        }
+    }
+
     // private RefreshRateController refreshRateController;
 
     @Override
@@ -7043,6 +7073,8 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     @Override
     protected void onPause() {
+        performanceTestForeground = false;
+        stopPerformanceTest();
         super.onPause();
         isResumed = false;
         WidgetMedia.onAppPaused(true);
@@ -7246,6 +7278,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     @Override
     protected void onDestroy() {
+        performanceTestForeground = false;
+        stopPerformanceTest();
+        performanceTestSession = null;
         GramWalletStorageAuth.onActivityDestroyed(this);
         PipCoordinator.getInstance().onActivityDestroy(this);
         isActive = false;
@@ -7361,6 +7396,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     @Override
     protected void onResume() {
         super.onResume();
+        performanceTestForeground = true;
         WidgetMedia.onAppPaused(false);
         isResumed = true;
         PipCoordinator.getInstance().onActivityResume(this);
