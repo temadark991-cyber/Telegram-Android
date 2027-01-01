@@ -12353,4 +12353,7 @@
     <string name="ModHideMainStoryStripInfo">Hide only the stories strip at the top of the main chat list. Stories remain accessible from chat and profile avatars, the archive, and the story posting button.</string>
     <string name="ModDisableDoubleTapReactions">Disable double-tap reactions</string>
     <string name="ModDisableDoubleTapReactionsInfo">Prevent reactions when double-tapping messages. You can still add any reaction from the usual reaction controls.</string>
+    <string name="ModMaskOwnPhoneNumber">Mask my phone number</string>
+    <string name="ModMaskOwnPhoneNumberInfo">Hide your own number in the Settings header and profile phone rows. The number can still be shown for account verification or change. This does not change Telegram phone number privacy settings.</string>
+    <string name="ModOwnPhoneNumberMasked">Number hidden</string>
 </resources>

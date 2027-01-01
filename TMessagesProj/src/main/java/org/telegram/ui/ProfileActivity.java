@@ -139,6 +139,7 @@ import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.AuthTokensHelper;
 import org.telegram.messenger.BillingController;
 import org.telegram.messenger.BirthdayController;
+import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.ChatThemeController;
@@ -299,6 +300,7 @@ import org.telegram.ui.Components.blur3.capture.IBlur3Capture;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundColorProviderThemed;
 import org.telegram.utils.glass.source.GlassSourceRenderNode;
+import org.telegram.utils.settings.SharedSettings;
 import org.telegram.ui.Components.chat.ViewPositionWatcher;
 import org.telegram.ui.Components.voip.VoIPHelper;
 import org.telegram.ui.Components.ForegroundColorSpanThemable;
@@ -2346,6 +2348,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         getNotificationCenter().addWeakObserver(this, NotificationCenter.profileMusicUpdated);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.updatedChatRanks);
         NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.emojiLoaded);
+        if (BuildConfig.PRIVATE_MOD) {
+            NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.modOwnPhoneMaskChanged);
+        }
         updateRowsIds();
         if (listAdapter != null) {
             listAdapter.notifyDataSetChanged();
@@ -2496,6 +2501,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         getNotificationCenter().removeObserver(this, NotificationCenter.profileMusicUpdated);
         getNotificationCenter().removeObserver(this, NotificationCenter.updatedChatRanks);
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.emojiLoaded);
+        if (BuildConfig.PRIVATE_MOD) {
+            NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.modOwnPhoneMaskChanged);
+        }
         if (avatarsViewPager != null) {
             avatarsViewPager.onDestroy();
         }
@@ -9551,10 +9559,26 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         isInLandscapeMode = size.x > size.y;
     }
 
+    private boolean isOwnPhoneMaskEnabled(TLGen_User user) {
+        return BuildConfig.PRIVATE_MOD && SharedSettings.maskOwnPhoneNumber.get() &&
+                user != null && user.id != 0 && userId == user.id && user.id == getUserConfig().getClientUserId();
+    }
+
     @SuppressWarnings("unchecked")
     @Override
     public void didReceivedNotification(int id, int account, final Object... args) {
-        if (id == NotificationCenter.uploadStoryEnd || id == NotificationCenter.chatWasBoostedByUser) {
+        if (id == NotificationCenter.modOwnPhoneMaskChanged) {
+            if (BuildConfig.PRIVATE_MOD && userId != 0 && userId == getUserConfig().getClientUserId() && listAdapter != null) {
+                // Invalidate only these rows, including cached holders in a retained tablet pane.
+                // A payload allows the current holder to be reused without a remove/add animation.
+                if (phoneRow >= 0 && phoneRow < listAdapter.getItemCount()) {
+                    listAdapter.notifyItemChanged(phoneRow, Boolean.TRUE);
+                }
+                if (numberRow >= 0 && numberRow < listAdapter.getItemCount()) {
+                    listAdapter.notifyItemChanged(numberRow, Boolean.TRUE);
+                }
+            }
+        } else if (id == NotificationCenter.uploadStoryEnd || id == NotificationCenter.chatWasBoostedByUser) {
             checkCanSendStoryForPosting();
         } else if (id == NotificationCenter.updateInterfaces) {
             int mask = (Integer) args[0];
@@ -14106,6 +14130,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                             phoneNumber = null;
                         }
                         isFragmentPhoneNumber = phoneNumber != null && phoneNumber.matches("888\\d{8}");
+                        // A vCard may display a different contact number; only mask our actual account number.
+                        if (isOwnPhoneMaskEnabled(user) && phoneNumber != null && TextUtils.equals(phoneNumber, user.phone)) {
+                            text = LocaleController.getString(R.string.ModOwnPhoneNumberMasked);
+                        }
                         detailCell.setTextAndValue(text, LocaleController.getString(isFragmentPhoneNumber ? R.string.AnonymousNumber : R.string.PhoneMobile), false);
                     } else if (position == noteRow) {
                         final TLGen_UserFull userInfo = getMessagesController().getUserFull(userId);
@@ -14193,7 +14221,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                         TLGen_User user = UserConfig.getInstance(currentAccount).getCurrentUser();
                         String value;
                         if (user != null && user.phone != null && user.phone.length() != 0) {
-                            value = PhoneFormat.getInstance().format("+" + user.phone);
+                            value = isOwnPhoneMaskEnabled(user) ? LocaleController.getString(R.string.ModOwnPhoneNumberMasked)
+                                    : PhoneFormat.getInstance().format("+" + user.phone);
                         } else {
                             value = LocaleController.getString(R.string.NumberUnknown);
                         }

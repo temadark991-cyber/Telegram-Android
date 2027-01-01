@@ -131,6 +131,7 @@ import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalRecyclerView;
 import org.telegram.utils.glass.source.GlassSourceRenderNode;
+import org.telegram.utils.settings.SharedSettings;
 import org.telegram.ui.Components.voip.VoIPHelper;
 import org.telegram.ui.Stars.StarsController;
 import org.telegram.ui.Stars.StarsIntroActivity;
@@ -187,6 +188,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
     private ImageView cameraImageView;
     private TextView titleView;
     private TextView subtitleView;
+    private boolean modOwnPhoneMaskApplied;
     private TextView versionView;
     public boolean hasMainTabs;
 
@@ -220,6 +222,9 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
             .add(NotificationCenter.walletStakingUpdate)
             .add(NotificationCenter.newSuggestionsAvailable)
             .add(NotificationCenter.appConfigUpdated);
+        if (BuildConfig.PRIVATE_MOD) {
+            observersGroup.addGlobal(NotificationCenter.modOwnPhoneMaskChanged);
+        }
 
         if (arguments != null) {
             hasMainTabs = arguments.getBoolean("hasMainTabs", false);
@@ -513,7 +518,9 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
 
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
-        if (id == NotificationCenter.starBalanceUpdated) {
+        if (id == NotificationCenter.modOwnPhoneMaskChanged) {
+            updatePhoneSubtitle(getUserConfig().getCurrentUser());
+        } else if (id == NotificationCenter.starBalanceUpdated) {
             setInfo();
             if (listView != null) {
                 listView.adapter.update(true);
@@ -545,17 +552,27 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         avatarDrawable.setInfo(user);
         avatarView.setForUserOrChat(user, avatarDrawable);
         titleView.setText(UserObject.getUserName(user));
+        updatePhoneSubtitle(user);
+        versionView.setText(getVersionName());
+    }
+
+    private void updatePhoneSubtitle(TLGen_User user) {
+        if (subtitleView == null) return;
+        modOwnPhoneMaskApplied = BuildConfig.PRIVATE_MOD && SharedSettings.maskOwnPhoneNumber.get();
         final StringBuilder sb = new StringBuilder();
         if (user != null) {
-            sb.append(PhoneFormat.getInstance().format("+" + user.phone));
+            if (modOwnPhoneMaskApplied && user.id != 0 && user.id == getUserConfig().getClientUserId() &&
+                    !TextUtils.isEmpty(user.phone)) {
+                sb.append(getString(R.string.ModOwnPhoneNumberMasked));
+            } else {
+                sb.append(PhoneFormat.getInstance().format("+" + user.phone));
+            }
         }
         final String username = UserObject.getPublicUsername(user);
         if (username != null) {
             sb.append(" • @").append(username);
         }
         subtitleView.setText(sb);
-
-        versionView.setText(getVersionName());
     }
 
 
@@ -626,6 +643,9 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
     @Override
     public void onResume() {
         super.onResume();
+        if (BuildConfig.PRIVATE_MOD && modOwnPhoneMaskApplied != SharedSettings.maskOwnPhoneNumber.get()) {
+            updatePhoneSubtitle(getUserConfig().getCurrentUser());
+        }
         GramWalletStaking.getInstance(currentAccount).load(false);
         if (listView.adapter != null) {
             listView.adapter.update(false);

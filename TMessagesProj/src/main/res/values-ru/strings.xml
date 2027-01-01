@@ -289,4 +289,7 @@
     <string name="ModHideMainStoryStripInfo">Скрывать только ленту историй вверху основного списка чатов. Истории доступны через аватары чатов и профилей, архив и кнопку публикации истории.</string>
     <string name="ModDisableDoubleTapReactions">Отключить реакции двойным тапом</string>
     <string name="ModDisableDoubleTapReactionsInfo">Не ставить реакции двойным нажатием на сообщение. Через обычное меню реакции по-прежнему доступны.</string>
+    <string name="ModMaskOwnPhoneNumber">Скрывать свой номер телефона</string>
+    <string name="ModMaskOwnPhoneNumberInfo">Скрывать свой номер в шапке настроек и строках номера в своём профиле. Номер может отображаться при проверке или смене номера. Настройки приватности Telegram не меняются.</string>
+    <string name="ModOwnPhoneNumberMasked">Номер скрыт</string>
 </resources>
