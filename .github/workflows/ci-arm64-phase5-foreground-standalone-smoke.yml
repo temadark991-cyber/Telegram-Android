@@ -1,0 +1,654 @@
+# Synthetic private-release validation only. No real API/Firebase/signing credentials,
+# no artifact upload, no installation/login, no user private key. The throwaway
+# key and every APK are confined to this runner and discarded even on failure.
+name: Telegram 13.5.0 M33 phase5 foreground synthetic standalone ARM64 smoke
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['mod/perf-m33-phase5-foreground']
+    paths: ['.github/workflows/ci-arm64-phase5-foreground-standalone-smoke.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: telegram-13-5-m33-phase5-foreground-standalone-smoke
+  cancel-in-progress: false
+
+env:
+  REVIEWED_SOURCE_REPO: temadark991-cyber/Telegram-Android
+  REVIEWED_SOURCE_SHA: 01ce93eda1373ac395c03c1887d30bec186b8166
+  M33_BASE_PACKAGE: dev.temadark.m33messenger
+  M33_FINAL_PACKAGE: dev.temadark.m33messenger.web
+
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - name: "Checkout only reviewed public application source"
+        uses: "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803"
+        with:
+          repository: "${{ env.REVIEWED_SOURCE_REPO }}"
+          ref: "${{ env.REVIEWED_SOURCE_SHA }}"
+          path: "source"
+          fetch-depth: "1"
+          persist-credentials: "false"
+
+      - name: "Verify source and fetch pinned submodules"
+        working-directory: "source"
+        shell: "bash"
+        run: |
+          test "$(git rev-parse HEAD)" = "$REVIEWED_SOURCE_SHA"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          git submodule update --init --recursive --depth=1 --jobs=2
+          git submodule status --recursive
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: "Java 17"
+        uses: "actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880"
+        with:
+          distribution: "temurin"
+          java-version: "17"
+          overwrite-settings: "false"
+
+      - name: "Exact Android toolchain"
+        shell: "bash"
+        run: |
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK missing}}"
+          sdkmanager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager" ]]; then
+            sdkmanager="$(command -v sdkmanager)"
+          fi
+          (set +o pipefail; yes | "$sdkmanager" --sdk_root="$sdk_root" --licenses)
+          "$sdkmanager" --sdk_root="$sdk_root" --install \
+            "platform-tools" "platforms;android-36" "build-tools;36.0.0" \
+            "ndk;27.2.12479018" "cmake;3.22.1"
+          java -version
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: "Exact private packaging patch using nonfunctional fixture only"
+        working-directory: "source"
+        shell: "bash"
+        env:
+          M33_TELEGRAM_API_ID: "2147483647"
+          M33_TELEGRAM_API_HASH: "00000000000000000000000000000000"
+          M33_MAPS_API_KEY: ""
+        run: |
+          set +x
+          umask 077
+          # Never display a secret-bearing file, raw diff, or subprocess error.
+          python3 - <<'PY'
+          import json, os, re, subprocess, sys
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          def die(msg):
+              sys.exit(msg)
+
+          # Exact reviewed foreground source blobs, including all no-push gates and the fixture.
+          guards = {
+              "gradle.properties": "45d980023d687eddf933c7b23ec97e09fc3bda35",
+              "TMessagesProj/build.gradle": "a7b49815c866a67b6f58f55457fd4d0d71e2cf65",
+              "TMessagesProj_AppStandalone/build.gradle": "41896b10b8444c2a379dc46533acda76e390fdf7",
+              "TMessagesProj/src/main/java/org/telegram/messenger/ApplicationLoader.java": "b6edb47ccd3e38f81544e25d416cae018e66e7e2",
+              "TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java": "63dfbc12959b12fd6c96388bad2a2dff30ce1ef1",
+              "TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java": "7eefe8ee14dff9e033b7262962fdf4dce7cda686",
+              "TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java": "de5d805cbdf66ba7daca913869e527f8aa997afe",
+              "TMessagesProj/src/main/java/org/telegram/ui/PassportActivity.java": "e4ef527e3fefab8f76a991f22f550eafa53fcacf",
+              "TMessagesProj/src/main/java/org/telegram/messenger/simbinding/SimBindActivity.java": "2cb0d8df23a11a953aae6bac5ccb15092c37865d",
+              "TMessagesProj/config/release/AndroidManifest_standalone.xml": "53e0fa790c74e8f13cb7e20ccc5f3e30f0a6c8c7",
+              "TMessagesProj/src/main/AndroidManifest.xml": "c71a4cb2d15d4b7b32e5f4fddbcad6a66a372d30",
+              "TMessagesProj/src/main/res/xml/private_mod_data_extraction_rules.xml": "4d7b9f07accbc7d12687c22de67c4782c89c5862",
+              "TMessagesProj/google-services.json": "640e841b2d2e2a72fe79193ea0130161fb291b2a",
+              "TMessagesProj_AppStandalone/google-services.json": "640e841b2d2e2a72fe79193ea0130161fb291b2a",
+              "TMessagesProj/config/mod-no-push/google-services.fixture.json": "d2bbf67d44510fe7e9b54d222383e9af5bdb20b2",
+              "TMessagesProj/src/main/java/org/telegram/messenger/FirebasePhoneNumberVerificationHelper.java": "6bebe90bbdbf5181d9df82708edf4361ef3a2c23",
+              "TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java": "9ab280e66ae5662bbbc4d658ebc3461b4ae317df",
+              "TMessagesProj/src/main/java/org/telegram/messenger/PushListenerController.java": "56d4e3e3d2817d9eb497b920231db3d2013ab272",
+              "TMessagesProj/src/main/java/org/telegram/messenger/SharedConfig.java": "c70066d013fdcf652258e1f15230c70e6faa9013",
+              "TMessagesProj/src/main/java/org/telegram/messenger/UserConfig.java": "8e9776f5081d96a3944f38ff7a594f80e4a5bf1d",
+              "TMessagesProj/src/main/java/org/telegram/tgnet/ConnectionsManager.java": "48934027dc5dc436bd45e8408991c74caa70f2d3",
+          }
+          for name, blob in guards.items():
+              try:
+                  got = subprocess.check_output(["git", "hash-object", name], text=True, stderr=subprocess.DEVNULL).strip()
+              except Exception:
+                  die("Missing guarded source file: " + name)
+              if got != blob:
+                  die("Reviewed source changed; re-audit guard: " + name)
+
+          if Path("TMessagesProj/src/main/java/org/telegram/messenger/GcmPushListenerService.java").exists():
+              die("Removed GCM listener source unexpectedly present")
+
+          api_id = os.environ.get("M33_TELEGRAM_API_ID", "")
+          api_hash = os.environ.get("M33_TELEGRAM_API_HASH", "")
+          maps_key = os.environ.get("M33_MAPS_API_KEY", "")
+          package = os.environ["M33_FINAL_PACKAGE"]
+          if not re.fullmatch(r"[1-9][0-9]{0,9}", api_id) or int(api_id) > 2147483647:
+              die("M33_TELEGRAM_API_ID missing or invalid (positive integer)")
+          if not re.fullmatch(r"[a-fA-F0-9]{32}", api_hash):
+              die("M33_TELEGRAM_API_HASH missing or invalid")
+          if maps_key and not re.fullmatch(r"AIza[A-Za-z0-9_-]{35}", maps_key):
+              die("Optional M33_MAPS_API_KEY invalid")
+          fixture = Path("TMessagesProj/config/mod-no-push/google-services.fixture.json")
+          fixture_bytes = fixture.read_bytes()
+          try:
+              cfg = json.loads(fixture_bytes)
+              assert cfg["project_info"] == {"project_number": "000000000000", "project_id": "synthetic-foreground.invalid", "storage_bucket": "synthetic-foreground.invalid"}
+              assert len(cfg["client"]) == 3
+              assert {c["client_info"]["android_client_info"]["package_name"] for c in cfg["client"]} == {"org.telegram.messenger", os.environ["M33_BASE_PACKAGE"], package}
+              for c in cfg["client"]:
+                  assert c["client_info"]["mobilesdk_app_id"] == "1:000000000000:android:0000000000000000000000"
+                  assert c["api_key"] == [{"current_key": "SYNTHETIC_NONFUNCTIONAL_TEST_ONLY"}] and c["oauth_client"] == []
+                  assert c["services"] == {"appinvite_service": {"other_platform_oauth_client": []}}
+          except Exception:
+              die("Reviewed nonfunctional Google compile fixture invalid")
+
+          props = Path("gradle.properties")
+          lib = Path("TMessagesProj/build.gradle")
+          app = Path("TMessagesProj_AppStandalone/build.gradle")
+          bv = Path("TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java")
+          launch = Path("TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java")
+          login = Path("TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java")
+          passport = Path("TMessagesProj/src/main/java/org/telegram/ui/PassportActivity.java")
+          sim = Path("TMessagesProj/src/main/java/org/telegram/messenger/simbinding/SimBindActivity.java")
+          manifest = Path("TMessagesProj/config/release/AndroidManifest_standalone.xml")
+          main_manifest = Path("TMessagesProj/src/main/AndroidManifest.xml")
+          dummy = bv.read_text()
+          m_id = re.search(r"public static int APP_ID\s*=\s*(\d+)\s*;", dummy)
+          m_hash = re.search(r'public static String APP_HASH\s*=\s*"([^"]+)"\s*;', dummy)
+          if not m_id or not m_hash:
+              die("Expected upstream API declarations changed")
+          if api_id == m_id.group(1) or api_hash.lower() == m_hash.group(1).lower():
+              die("The official/dummy API credential must not be used")
+
+          # Do not put credential values in checked-out Java/Gradle source.
+          # Only generated BuildConfig in ephemeral output contains API values.
+          def replace(path, text, before, after, count=1):
+              if text.count(before) != count:
+                  die("Expected guarded anchor missing or ambiguous: " + str(path))
+              return text.replace(before, after)
+          def regex(path, text, pattern, after, count=1):
+              out, found = re.subn(pattern, lambda _: after, text, flags=re.M)
+              if found != count:
+                  die("Expected guarded declaration changed: " + str(path))
+              return out
+
+          changes = {}
+          changes[props] = replace(props, props.read_text(), "APP_PACKAGE=org.telegram.messenger",
+                                   "APP_PACKAGE=" + os.environ["M33_BASE_PACKAGE"])
+          lib_src = lib.read_text()
+          if "PRIVATE_MOD" not in lib_src or "modPrivate" not in lib_src or "MOD_NO_PUSH" not in lib_src or "modNoPush" not in lib_src:
+              die("Required Phase5 private isolation opt-in absent")
+          lib_src = replace(lib, lib_src, "    defaultConfig {\n        minSdk 23",
+                            '    defaultConfig {\n'
+                            '        ndk { abiFilters "arm64-v8a" }\n'
+                            '        buildConfigField "int", "M33_API_ID", System.getenv("M33_TELEGRAM_API_ID")\n'
+                            '        buildConfigField "String", "M33_API_HASH", "\\\"" + System.getenv("M33_TELEGRAM_API_HASH") + "\\\""\n'
+                            '        minSdk 23')
+          changes[lib] = lib_src
+          app_src = app.read_text()
+          app_src = replace(app, app_src, '                abiFilters "armeabi-v7a", "arm64-v8a", "x86", "x86_64"', '                abiFilters "arm64-v8a"')
+          # UNSIGNED standalone. Only the later signing step receives key secrets.
+          app_src = replace(app, app_src, "            signingConfig signingConfigs.release", "            signingConfig = null")
+          app_src = replace(app, app_src, "    defaultConfig.applicationId = APP_PACKAGE",
+                            '    defaultConfig.applicationId = APP_PACKAGE\n'
+                            '    defaultConfig.manifestPlaceholders["m33MapsApiKey"] = System.getenv("M33_MAPS_API_KEY") ?: ""')
+          changes[app] = app_src
+
+          b = dummy
+          b = regex(bv, b, r"^(\s*public static int APP_ID\s*=\s*)\d+\s*;", "    public static int APP_ID = BuildConfig.M33_API_ID;")
+          b = regex(bv, b, r'^(\s*public static String APP_HASH\s*=\s*)"[^"]+"\s*;', "    public static String APP_HASH = BuildConfig.M33_API_HASH;")
+          for field in ("SAFETYNET_KEY", "GOOGLE_AUTH_CLIENT_ID", "HUAWEI_APP_ID"):
+              b = regex(bv, b, rf'^([ \t]*public static String {field}\s*=\s*)"[^"]*"\s*;', f'    public static String {field} = "";')
+          for field, value in (("CHECK_UPDATES", "false"), ("SUPPORTS_PASSKEYS", "false"),
+                               ("IS_BILLING_UNAVAILABLE", "true")):
+              b = regex(bv, b, rf"^([ \t]*public static boolean {field}\s*=\s*)(?:true|false)\s*;", f"    public static boolean {field} = {value};")
+          b = replace(bv, b, "public static boolean SUPPORTS_FPNV = !BuildConfig.MOD_NO_PUSH;", "public static boolean SUPPORTS_FPNV = false;")
+          # Do not advertise official-only SMS hash / Firebase auto-auth.
+          b = regex(bv, b, r'^[ \t]*return ApplicationLoader\.isStandaloneBuild\(\) \? "[^"]+" : \(DEBUG_VERSION \? "[^"]+" : "[^"]+"\);', '        return "";')
+          b = regex(bv, b, r'^[ \t]*public static String PLAYSTORE_APP_URL = "[^"]+";', '    public static String PLAYSTORE_APP_URL = "https://github.com/temadark991-cyber/m33-private-build/actions";')
+          b = regex(bv, b, r'^[ \t]*public static String HUAWEI_STORE_URL = "[^"]+";', '    public static String HUAWEI_STORE_URL = "https://github.com/temadark991-cyber/m33-private-build/actions";')
+          b = replace(bv, b, "LOGS_ENABLED = DEBUG_VERSION || sharedPreferences.getBoolean(\"logsEnabled\", DEBUG_VERSION);", "LOGS_ENABLED = false;")
+          changes[bv] = b
+
+          lp = launch.read_text()
+          lp = replace(launch, lp,
+                       "        if (!force && !BuildVars.CHECK_UPDATES) {\n            return;\n        }",
+                       "        if (!BuildVars.CHECK_UPDATES) {\n            if (progress != null) {\n                progress.end();\n            }\n            return;\n        }")
+          # The reviewed source itself gates these auth paths; preserve those gates.
+          gate = "!BuildConfig.MOD_NO_PUSH && PushListenerController.GooglePushListenerServiceProvider.INSTANCE.hasServices()"
+          if lp.count(gate) != 1:
+              die("Foreground phone-confirm guard changed")
+          changes[launch] = lp
+          if login.read_text().count("!BuildConfig.MOD_NO_PUSH && PushListenerController.GooglePushListenerServiceProvider.INSTANCE.hasServices()") != 1:
+              die("Foreground login guard changed")
+          if login.read_text().count('!BuildConfig.MOD_NO_PUSH && params.getBoolean("googleSignInAllowed")') != 2:
+              die("Foreground Google OAuth visibility guards changed")
+          for path in (passport, sim):
+              if path.read_text().count(gate) != 1:
+                  die("Foreground server-code guard changed: " + str(path))
+
+          mp = manifest.read_text()
+          mp = replace(manifest, mp, 'android:label="@string/AppName"', 'android:label="M33 Messenger (foreground test)"')
+          mp = regex(manifest, mp,
+                     r'^[ \t]*<meta-data android:name="com\.google\.android\.maps\.v2\.API_KEY" android:value="[^"]+" />',
+                     '        <meta-data android:name="com.google.android.maps.v2.API_KEY" android:value="${m33MapsApiKey}" />')
+          changes[manifest] = mp
+          mmain = main_manifest.read_text()
+          for name, value in (("allowBackup", "modAllowBackup"), ("restoreAnyVersion", "modAllowBackup"),
+                              ("fullBackupContent", "modFullBackupContent"), ("dataExtractionRules", "modDataExtractionRules")):
+              if (f'android:{name}="' + "$" + "{" + value + '}"') not in mmain:
+                  die("Required Phase5 backup/restore manifest placeholder missing")
+          if mmain.count('android:enabled="${modSystemContactsEnabled}"') != 3 or mmain.count('android:exported="${modSystemContactsEnabled}"') != 3 or 'android:mimeType="${modContactProfileMime}"' not in mmain:
+              die("Required Phase5 Android contact authority isolation missing")
+          rule = ET.parse("TMessagesProj/src/main/res/xml/private_mod_data_extraction_rules.xml").getroot()
+          domains = {"root", "file", "database", "sharedpref", "external", "device_root",
+                     "device_file", "device_database", "device_sharedpref"}
+          for section in ("cloud-backup", "device-transfer"):
+              node = rule.find(section)
+              if node is None or {e.get("domain") for e in node.findall("exclude") if e.get("path") == "./"} != domains or node.findall("include"):
+                  die("Reviewed private extraction rules do not exclude every domain")
+          for path, data in changes.items():
+              path.write_text(data)
+          # Exact checked-in synthetic fixture only; no Firebase credentials or runtime initialization.
+          for path in (Path("TMessagesProj/google-services.json"), Path("TMessagesProj_AppStandalone/google-services.json")):
+              path.write_bytes(fixture_bytes)
+              path.chmod(0o600)
+          print("Private compile configuration validated (no credential values printed)")
+          PY
+
+      - name: "Preflight and compile unsigned nondebuggable standalone APK"
+        working-directory: "source"
+        shell: "bash"
+        env:
+          M33_TELEGRAM_API_ID: "2147483647"
+          M33_TELEGRAM_API_HASH: "00000000000000000000000000000000"
+          M33_MAPS_API_KEY: ""
+        run: |
+          set +x
+          umask 077
+          work="$RUNNER_TEMP/m33-private-build"
+          mkdir -p "$work"
+          export GRADLE_USER_HOME="$work/gradle"
+          # Do not emit raw Gradle output, generated values, or exceptions.
+          opts=(--no-daemon --no-parallel --max-workers=2 --console=plain --no-build-cache --no-configuration-cache -PmodPrivate=true -PmodNoPush=true -PAPP_PACKAGE=dev.temadark.m33messenger)
+          run_gradle() {
+            local label="$1"
+            shift
+            if ! ./gradlew "${opts[@]}" "$@" >"$work/gradle.log" 2>&1; then
+              echo "$label failed in synthetic-only build; bounded diagnostic follows"
+                tail -n 75 "$work/gradle.log" || true
+              exit 1
+            fi
+          }
+          java_tasks=(:TMessagesProj:compileReleaseJavaWithJavac :TMessagesProj_AppStandalone:compileAfatStandaloneJavaWithJavac)
+          # Standalone R8 release task graph has not yet been executed. Prove
+          # the task names and only run Java preflight if no native graph entry.
+          run_gradle "Java task graph" --dry-run "${java_tasks[@]}"
+          if grep -Eq '^:[A-Za-z0-9_:.-]+(buildCMake|configureCMake|externalNativeBuild|buildNdkBuild|configureNdkBuild|generateJsonModel)' "$work/gradle.log"; then
+            echo "Java task graph includes native setup/build; skipping separate preflight."
+          elif grep -Eq '^:TMessagesProj:compileReleaseJavaWithJavac SKIPPED$' "$work/gradle.log" && grep -Eq '^:TMessagesProj_AppStandalone:compileAfatStandaloneJavaWithJavac SKIPPED$' "$work/gradle.log"; then
+            run_gradle "Java preflight" "${java_tasks[@]}"
+            echo "Java preflight passed"
+          else
+            echo "Expected Java graph not confirmed; refusing unverified task graph" >&2
+            exit 1
+          fi
+          run_gradle "Standalone task graph" --dry-run :TMessagesProj_AppStandalone:assembleAfatStandalone
+          grep -Eq '^:TMessagesProj_AppStandalone:assembleAfatStandalone SKIPPED$' "$work/gradle.log"
+          run_gradle "Standalone ARM64 assembly" :TMessagesProj_AppStandalone:assembleAfatStandalone
+          # Check actual AGP-generated source/Google resources, not just input JSON.
+          python3 - <<'PY'
+          import os, re, sys
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          fixture = {
+              "google_app_id": "1:000000000000:android:0000000000000000000000",
+              "gcm_defaultSenderId": "000000000000",
+              "google_api_key": "SYNTHETIC_NONFUNCTIONAL_TEST_ONLY",
+              "google_crash_reporting_api_key": "SYNTHETIC_NONFUNCTIONAL_TEST_ONLY",
+              "project_id": "synthetic-foreground.invalid",
+              "google_storage_bucket": "synthetic-foreground.invalid",
+          }
+          for module, variant in (("TMessagesProj", "release"), ("TMessagesProj_AppStandalone", "afatStandalone")):
+              build = Path(module) / "build"
+              gmp_id = build / "gmpAppId" / (variant + ".txt")
+              if not gmp_id.is_file() or gmp_id.read_text().strip() != fixture["google_app_id"]:
+                  sys.exit("Generated Google app identifier mismatch: " + module)
+              matching = []
+              for p in (build / "generated").rglob("values.xml"):
+                  try:
+                      values = {e.get("name"): e.text or "" for e in ET.parse(p).getroot().findall("string")}
+                  except ET.ParseError:
+                      continue
+                  if "google_app_id" in values:
+                      matching.append(values)
+              if not matching or any(any(v.get(k) != val for k, val in fixture.items()) or v.get("default_web_client_id") for v in matching):
+                  sys.exit("Generated Google resources are not exclusively the reviewed synthetic fixture: " + module)
+          configs = [p.read_text() for p in (Path("TMessagesProj/build/generated")).rglob("BuildConfig.java") if "package org.telegram.messenger;" in p.read_text()]
+          if len(configs) != 1:
+              sys.exit("Expected exactly one generated library BuildConfig")
+          cfg = configs[0]
+          for flag in ("PRIVATE_MOD", "MOD_NO_PUSH"):
+              if not re.search(r"\b" + flag + r"\s*=\s*true\s*;", cfg):
+                  sys.exit("Required foreground/private BuildConfig flag absent")
+          if not re.search(r"\bM33_API_ID\s*=\s*" + re.escape(os.environ["M33_TELEGRAM_API_ID"]) + r"\s*;", cfg) or not re.search(r'\bM33_API_HASH\s*=\s*"' + re.escape(os.environ["M33_TELEGRAM_API_HASH"]) + r'"\s*;', cfg):
+              sys.exit("Generated Telegram API fields do not match provided inputs")
+          print("Generated foreground flags, Telegram API fields and synthetic Google resources verified (no values printed)")
+          PY
+          rm -f "$work/gradle.log"
+          echo "Standalone compilation finished; package not yet trusted or signed."
+
+      - name: "Verify unsigned APK package, ARM64 and private manifest"
+        working-directory: "source"
+        shell: "bash"
+        run: |
+          set +x
+          umask 077
+          work="$RUNNER_TEMP/m33-private-build"
+          mkdir -p "$work"
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK missing}}"
+          analyzer="$sdk_root/cmdline-tools/latest/bin/apkanalyzer"
+          if [[ ! -x "$analyzer" ]]; then
+            analyzer="$(command -v apkanalyzer)"
+          fi
+          python3 - <<'PY'
+          import os
+          import re
+          import sys
+          import zipfile
+          from pathlib import Path
+
+          expected = {"arm64-v8a"}
+          abis = set()
+          for cache in Path("TMessagesProj/.cxx").rglob("CMakeCache.txt"):
+              abis.update(re.findall(r"^ANDROID_ABI:[^=]+=(.+)$", cache.read_text(), re.M))
+          if abis != expected:
+              sys.exit("Unexpected/missing CMake ABI")
+          apks = list(Path("TMessagesProj_AppStandalone/build/outputs/apk/afat/standalone").rglob("*.apk"))
+          if len(apks) != 1:
+              sys.exit("Expected exactly one unsigned standalone APK")
+          with zipfile.ZipFile(apks[0]) as z:
+              libs = {n for n in z.namelist() if re.fullmatch(r"lib/[^/]+/[^/]+\.so", n)}
+              required = {"lib/arm64-v8a/libtmessages.49.so", "lib/arm64-v8a/libtwidget.so"}
+              if {n.split("/")[1] for n in libs} != expected or not required.issubset(libs):
+                  sys.exit("Unexpected or incomplete native libraries")
+          work = Path(os.environ["RUNNER_TEMP"]) / "m33-private-build"
+          import shutil
+          shutil.copyfile(apks[0], work / "unsigned.apk")
+          PY
+          test "$("$analyzer" manifest application-id "$work/unsigned.apk" 2>/dev/null)" = "$M33_FINAL_PACKAGE"
+          test "$("$analyzer" manifest debuggable "$work/unsigned.apk" 2>/dev/null)" = "false"
+          "$analyzer" manifest print "$work/unsigned.apk" >"$work/manifest.xml" 2>/dev/null
+          # AAPT2 36 gives the typed application attribute and exact resource
+          # table entry, whereas apkanalyzer can render it as @ref/0x....
+          "$sdk_root/build-tools/36.0.0/aapt2" dump xmltree "$work/unsigned.apk" --file AndroidManifest.xml >"$work/manifest-tree.txt" 2>/dev/null
+          "$sdk_root/build-tools/36.0.0/aapt2" dump resources "$work/unsigned.apk" >"$work/resources.txt" 2>/dev/null
+          python3 - <<'PY'
+          import os
+          import sys
+          import xml.etree.ElementTree as ET
+          import re
+          from pathlib import Path
+          ns = "{http://schemas.android.com/apk/res/android}"
+          work = Path(os.environ["RUNNER_TEMP"]) / "m33-private-build"
+          manifest = ET.parse(work / "manifest.xml").getroot()
+          app = manifest.find("application")
+          if manifest.get("package") != os.environ["M33_FINAL_PACKAGE"] or app is None:
+              sys.exit("Wrong final package")
+          if any(app.get(ns+x) != "false" for x in ("allowBackup", "restoreAnyVersion", "fullBackupContent")):
+              sys.exit("Private isolation not enabled in packaged manifest")
+          # Fail closed on all known Firebase activation components and delivery actions.
+          blocked = {"com.google.firebase.provider.FirebaseInitProvider", "com.google.firebase.iid.FirebaseInstanceIdReceiver",
+                     "com.google.firebase.messaging.FirebaseMessagingService", "com.google.firebase.components.ComponentDiscoveryService",
+                     "org.telegram.messenger.GcmPushListenerService"}
+          for component in app:
+              name = component.get(ns+"name", "")
+              if component.tag in {"provider", "receiver", "service", "activity", "activity-alias"} and (name in blocked or name.startswith("com.google.firebase.")):
+                  sys.exit("Unexpected packaged Firebase component: " + name)
+          for action in app.iter("action"):
+              if action.get(ns+"name") in {"com.google.firebase.MESSAGING_EVENT", "com.google.android.c2dm.intent.RECEIVE"}:
+                  sys.exit("Unexpected packaged FCM delivery action")
+          for key in ("firebase_messaging_auto_init_enabled", "firebase_analytics_collection_enabled", "firebase_data_collection_default_enabled", "google_analytics_default_allow_ad_personalization_signals"):
+              entries = [e for e in app.findall("meta-data") if e.get(ns+"name") == key]
+              if len(entries) != 1 or entries[0].get(ns+"value") != "false":
+                  sys.exit("Missing false packaged Firebase metadata: " + key)
+          for key, value in (("firebase_analytics_collection_deactivated", "true"), ("google_analytics_adid_collection_enabled", "false")):
+              entries = [e for e in app.findall("meta-data") if e.get(ns+"name") == key]
+              if len(entries) != 1 or entries[0].get(ns+"value") != value:
+                  sys.exit("Existing analytics-disable metadata changed: " + key)
+          print("Packaged Firebase startup/delivery components absent, collection flags disabled")
+          # Read the actual binary manifest reference via pinned AAPT2's xmltree.
+          lines = (work / "manifest-tree.txt").read_text().splitlines()
+          applications = [(i, len(line) - len(line.lstrip()))
+                          for i, line in enumerate(lines)
+                          if re.match(r"^[ \t]*E: application(?:[ \t]|$)", line)]
+          if len(applications) != 1:
+              sys.exit("Expected exactly one binary manifest application element")
+          start, indent = applications[0]
+          attrs = []
+          for line in lines[start + 1:]:
+              if len(line) - len(line.lstrip()) <= indent or line.lstrip().startswith("E: "):
+                  break
+              if re.match(r"^[ \t]*A: (?:http://schemas.android.com/apk/res/android:|android:)dataExtractionRules\(", line):
+                  attrs.append(line)
+          if len(attrs) != 1:
+              sys.exit("Binary application extraction-rules attribute absent or ambiguous")
+          typed = re.fullmatch(
+              r"[ \t]*A: (?:http://schemas.android.com/apk/res/android:|android:)dataExtractionRules"
+              r"\(0x[0-9a-fA-F]{8}\)=@0x([0-9a-fA-F]{8})(?:[ \t]+.*)?",
+              attrs[0],
+          )
+          if not typed:
+              sys.exit("Binary extraction-rules attribute is not a typed resource reference")
+          resource_id = int(typed.group(1), 16)
+
+          # Cross-check the XML rendering against the actual resource ID. Latest
+          # apkanalyzer renders a reference as @ref/0x7f..., not @0x7f....
+          expected_name = "xml/private_mod_data_extraction_rules"
+          qualified_name = os.environ["M33_FINAL_PACKAGE"] + ":" + expected_name
+          rules_ref = app.get(ns+"dataExtractionRules", "")
+          if rules_ref not in {"@" + expected_name, "@" + qualified_name}:
+              rendered = re.fullmatch(r"@(?:ref/)?(?:0x([0-9a-fA-F]{8})|([0-9]{1,10})|([0-9a-fA-F]{8}))", rules_ref)
+              if not rendered:
+                  sys.exit("Unrecognized apkanalyzer extraction-rules reference format")
+              rendered_id = int(rendered.group(1), 16) if rendered.group(1) else (int(rendered.group(2), 10) if rendered.group(2) else int(rendered.group(3), 16))
+              if rendered_id != resource_id:
+                  sys.exit("XML and binary extraction-rules references disagree")
+
+          # Resolve the exact referenced ID to its named resource and actual
+          # XML file path (including a possibly renamed packaged file path).
+          table = (work / "resources.txt").read_text()
+          records = list(re.finditer(r"^[ \t]*resource[ \t]+0x([0-9a-fA-F]{8})[ \t]+(\S+)[^\r\n]*$", table, re.M))
+          matches = [i for i, record in enumerate(records) if int(record.group(1), 16) == resource_id]
+          if len(matches) != 1:
+              sys.exit(f"Referenced extraction-rules ID 0x{resource_id:08x} absent or ambiguous in resource table")
+          index = matches[0]
+          record = records[index]
+          if record.group(2) not in {expected_name, qualified_name}:
+              sys.exit(f"Referenced extraction-rules ID 0x{resource_id:08x} does not name the reviewed XML")
+          end = records[index + 1].start() if index + 1 < len(records) else len(table)
+          section = table[record.end():end]
+          # Only the single default XML value is expected (no config variants,
+          # aliases, or arbitrary other values that could weaken backup rules).
+          value_lines = [line.strip() for line in section.splitlines() if re.match(r"^[ \t]*\(", line)]
+          if len(value_lines) != 1:
+              sys.exit("Unexpected extraction-rules resource configuration variants")
+          file_match = re.fullmatch(r"\(\)[ \t]+\(file\)[ \t]+(res/[A-Za-z0-9_./-]+\.xml)[ \t]+type=XML", value_lines[0])
+          if not file_match or ".." in file_match.group(1).split("/"):
+              sys.exit("Extraction-rules resource does not resolve to one safe packaged XML file")
+          rules_path = file_match.group(1)
+          (work / "rules-path.txt").write_text(rules_path)
+          print(f"Verified binary extraction-rules reference 0x{resource_id:08x} -> {expected_name} -> {rules_path}")
+          if app.get(ns+"debuggable", "false") != "false":
+              sys.exit("Debuggable APK rejected")
+          for tag, suffix in (("service", "AuthenticatorService"), ("service", "ContactsSyncAdapterService"),
+                              ("activity-alias", "CallsActivity")):
+              found = [n for n in app.findall(tag) if n.get(ns+"name", "").rsplit(".", 1)[-1] == suffix]
+              if len(found) != 1 or any(found[0].get(ns+x) != "false" for x in ("enabled", "exported")):
+                  sys.exit("Private Android system contact component not disabled/unexported: " + suffix)
+          mimes = {n.get(ns+"mimeType") for n in manifest.iter("data")}
+          if ("vnd.android.cursor.item/vnd.org.telegram.messenger.android.profile" in mimes
+                  or "vnd.android.cursor.item/vnd.dev.temadark.m33messenger.android.disabled.profile" not in mimes):
+              sys.exit("Wrong Android contact profile intent MIME")
+          print("Unsigned nondebuggable manifest private package, backup/extraction rules and Android contacts verified")
+          PY
+          # Decode the precise XML file resolved from the binary manifest's
+          # actual resource reference, never a hard-coded unrelated XML path.
+          rules_path="$(cat "$work/rules-path.txt")"
+          "$analyzer" resources xml --file "/$rules_path" "$work/unsigned.apk" >"$work/rules.xml" 2>/dev/null
+          python3 - <<'PY'
+          import os, sys
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          p = Path(os.environ["RUNNER_TEMP"]) / "m33-private-build/rules.xml"
+          rule = ET.parse(p).getroot()
+          domains = {"root", "file", "database", "sharedpref", "external", "device_root",
+                     "device_file", "device_database", "device_sharedpref"}
+          if rule.tag != "data-extraction-rules" or [node.tag for node in rule] != ["cloud-backup", "device-transfer"]:
+              sys.exit("Packaged extraction rules root/sections are invalid")
+          for section in ("cloud-backup", "device-transfer"):
+              node = rule.find(section)
+              children = list(node)
+              if (len(children) != len(domains)
+                      or any(e.tag != "exclude" or e.get("path") != "./" for e in children)
+                      or {e.get("domain") for e in children} != domains):
+                  sys.exit("Packaged extraction rules do not exactly exclude every domain")
+          print("Packaged extraction-rules content verified")
+          PY
+          if "$sdk_root/build-tools/36.0.0/apksigner" verify "$work/unsigned.apk" >"$work/unsigned-verify.log" 2>&1; then
+            echo "Unexpected already-signed build; refusing to re-sign" >&2
+            exit 1
+          fi
+          rm -f "$work/unsigned-verify.log" "$work/manifest.xml" "$work/manifest-tree.txt" "$work/resources.txt" "$work/rules.xml" "$work/rules-path.txt"
+          echo "Unsigned nondebuggable package, ARM64 and all private isolation checks verified."
+
+      - name: "Generate throwaway runner-only signing key and verify exact private signing flow"
+        shell: "bash"
+        run: |
+          set +x
+          umask 077
+          work="$RUNNER_TEMP/m33-private-build"
+          mkdir -p "$work"
+          fixture_key="$work/fixture-ephemeral.p12"
+          fixture_log="$work/fixture-keytool.log"
+          # Synthetic credentials only; never use this transient key to update any user APK.
+          export M33_STORE_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
+          export M33_KEY_PASSWORD="$M33_STORE_PASSWORD"
+          export M33_KEY_ALIAS="synthetic-ci-only"
+          trap 'rm -f -- "$fixture_key" "$fixture_log"' EXIT
+          if ! keytool -genkeypair -storetype PKCS12 -keyalg RSA -keysize 2048 -validity 2 \
+            -keystore "$fixture_key" -storepass:env M33_STORE_PASSWORD -keypass:env M33_KEY_PASSWORD \
+            -alias "$M33_KEY_ALIAS" -dname "CN=M33 Synthetic Compile Only,O=CI Fixture" >"$fixture_log" 2>&1; then
+            echo "Throwaway fixture key generation failed" >&2
+            exit 1
+          fi
+          if ! keytool -J-Duser.language=en -J-Duser.country=US -list -v -storetype PKCS12 \
+            -keystore "$fixture_key" -storepass:env M33_STORE_PASSWORD -alias "$M33_KEY_ALIAS" >"$fixture_log" 2>&1; then
+            echo "Throwaway fixture key fingerprint failed" >&2
+            exit 1
+          fi
+          export M33_SIGNING_CERT_SHA256="$(python3 - <<'PY'
+          import os, re, sys
+          from pathlib import Path
+          text = (Path(os.environ["RUNNER_TEMP"]) / "m33-private-build/fixture-keytool.log").read_text()
+          m = re.search(r"SHA256:\s*([0-9a-fA-F:]{64,95})", text)
+          if not m or "PrivateKeyEntry" not in text:
+              sys.exit("Synthetic certificate fingerprint unavailable")
+          fingerprint = m.group(1).replace(":", "").lower()
+          if not re.fullmatch(r"[0-9a-f]{64}", fingerprint):
+              sys.exit("Synthetic certificate fingerprint malformed")
+          print(fingerprint)
+          PY
+          )"
+          export M33_KEYSTORE_B64="$(base64 -w0 "$fixture_key")"
+          rm -f -- "$fixture_key" "$fixture_log"
+          # Below is the exact final private sign/verify implementation. It decodes the
+          # transient fixture key and performs all owner-certificate/manifest/ABI checks.
+          set +x
+          umask 077
+          work="$RUNNER_TEMP/m33-private-build"
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK missing}}"
+          tools="$sdk_root/build-tools/36.0.0"
+          key="$work/signing.p12"
+          trap 'rm -f -- "$key" "$work/keytool.log" "$work/sign.log" "$work/cert.log"' EXIT
+          python3 - <<'PY'
+          import base64, os, re, sys
+          from pathlib import Path
+          try:
+              for n in ("M33_STORE_PASSWORD", "M33_KEY_PASSWORD", "M33_KEY_ALIAS", "M33_KEYSTORE_B64"):
+                  assert os.environ.get(n)
+              assert re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", os.environ["M33_KEY_ALIAS"])
+              assert re.fullmatch(r"[0-9a-fA-F]{64}", os.environ["M33_SIGNING_CERT_SHA256"])
+              raw = base64.b64decode(os.environ["M33_KEYSTORE_B64"], validate=True)
+              assert 0 < len(raw) <= 36 * 1024
+              p = Path(os.environ["RUNNER_TEMP"]) / "m33-private-build/signing.p12"
+              p.write_bytes(raw)
+              p.chmod(0o600)
+          except Exception:
+              sys.exit("Missing/invalid signing secrets or signing certificate variable")
+          PY
+          if ! keytool -J-Duser.language=en -J-Duser.country=US -list -v -storetype PKCS12 \
+            -keystore "$key" -storepass:env M33_STORE_PASSWORD -alias "$M33_KEY_ALIAS" \
+            >"$work/keytool.log" 2>&1; then
+            echo "Invalid keystore or alias/password; details withheld" >&2
+            exit 1
+          fi
+          python3 - <<'PY'
+          import os, re, sys
+          from pathlib import Path
+          text = (Path(os.environ["RUNNER_TEMP"]) / "m33-private-build/keytool.log").read_text()
+          match = re.search(r"SHA256:\s*([0-9a-fA-F:]{64,95})", text)
+          expected = os.environ["M33_SIGNING_CERT_SHA256"].lower()
+          if not match or match.group(1).replace(":", "").lower() != expected or "PrivateKeyEntry" not in text:
+              sys.exit("Persistent signing certificate/entry mismatch")
+          PY
+          "$tools/zipalign" -P 16 -f 4 "$work/unsigned.apk" "$work/aligned.apk" >"$work/sign.log" 2>&1
+          if ! "$tools/apksigner" sign --ks "$key" --ks-type PKCS12 \
+            --ks-key-alias "$M33_KEY_ALIAS" --ks-pass env:M33_STORE_PASSWORD \
+            --key-pass env:M33_KEY_PASSWORD --v4-signing-enabled false \
+            --out "$work/M33Messenger-foreground.apk" "$work/aligned.apk" >>"$work/sign.log" 2>&1; then
+            echo "APK signing failed (details withheld)" >&2
+            exit 1
+          fi
+          if ! "$tools/apksigner" verify --verbose --print-certs "$work/M33Messenger-foreground.apk" >"$work/cert.log" 2>&1; then
+            echo "Signed APK did not verify" >&2
+            exit 1
+          fi
+          python3 - <<'PY'
+          import os, re, sys
+          from pathlib import Path
+          text = (Path(os.environ["RUNNER_TEMP"]) / "m33-private-build/cert.log").read_text()
+          actual = re.findall(r"Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]{64})", text)
+          if len(actual) != 1 or actual[0].lower() != os.environ["M33_SIGNING_CERT_SHA256"].lower():
+              sys.exit("Final signed APK certificate mismatch")
+          print("Final APK signature matches the owner-provided certificate fingerprint")
+          PY
+          "$tools/zipalign" -c -P 16 4 "$work/M33Messenger-foreground.apk" >/dev/null 2>&1
+          python3 - <<'PY'
+          import os, sys, zipfile
+          from pathlib import Path
+          w = Path(os.environ["RUNNER_TEMP"]) / "m33-private-build"
+          with zipfile.ZipFile(w/"unsigned.apk") as before, zipfile.ZipFile(w/"M33Messenger-foreground.apk") as after:
+              for checked in ("AndroidManifest.xml", "resources.arsc"):
+                  if before.read(checked) != after.read(checked):
+                      sys.exit("Signed APK manifest/resources differ from the verified unsigned APK")
+              original = {n for n in before.namelist() if n.startswith("lib/") and n.endswith(".so")}
+              final = {n for n in after.namelist() if n.startswith("lib/") and n.endswith(".so")}
+              if original != final or {n.split("/")[1] for n in final} != {"arm64-v8a"}:
+                  sys.exit("Signed APK native ABI differs")
+          print("Signed APK retains verified manifest and ARM64 libraries")
+          PY
+          sha256sum "$work/M33Messenger-foreground.apk" | awk '{print "APK SHA-256: " $1}'
+          rm -f "$work/unsigned.apk" "$work/aligned.apk"
+          echo "Synthetic standalone R8 and throwaway signature verified. Never install this APK."
+          # The always cleanup below removes the final dummy-signed APK, key and source.
+
+      - name: "Remove disposable build source and temp credentials"
+        if: "always()"
+        shell: "bash"
+        run: |
+          rm -rf -- "$GITHUB_WORKSPACE/source" "$RUNNER_TEMP/m33-private-build"
