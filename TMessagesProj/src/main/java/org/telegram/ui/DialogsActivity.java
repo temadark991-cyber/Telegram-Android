@@ -12765,6 +12765,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 folderId == 0 && communityId == 0 && initialDialogsType == DIALOGS_TYPE_DEFAULT;
     }
 
+    private boolean shouldHideMainStoryStrip() {
+        return isMainStoryStripScope() && SharedSettings.hideMainStoryStrip.get();
+    }
+
     private boolean isStoriesVisibilityUpdateBlocked() {
         return dialogStoriesCell == null || storiesVisibilityAnimator != null ||
                 rightSlidingDialogContainer != null && rightSlidingDialogContainer.hasFragment() ||
@@ -12782,7 +12786,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             return;
         }
         modStoryStripRefreshPending = false;
-        final boolean hideMainStoryStrip = isMainStoryStripScope() && SharedSettings.hideMainStoryStrip.get();
+        final boolean hideMainStoryStrip = shouldHideMainStoryStrip();
         final boolean modStoryStripChanged = hideMainStoryStrip != modStoryStripHiddenApplied;
         if (modStoryStripChanged) {
             modStoryStripHiddenApplied = hideMainStoryStrip;
@@ -13588,7 +13592,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             .closeToWhenSent(new StoryRecorder.ClosingViewProvider() {
                 @Override
                 public void preLayout(long dialogId, Runnable runnable) {
-                    if (dialogStoriesCell != null) {
+                    if (dialogStoriesCell != null && !shouldHideMainStoryStrip()) {
                         scrollToTop(false, true);
                         invalidateScrollY = true;
                         fragmentView.invalidate();
@@ -13612,7 +13616,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
                 @Override
                 public StoryRecorder.SourceView getView(long dialogId) {
-                    return StoryRecorder.SourceView.fromStoryCell(dialogStoriesCell != null ? dialogStoriesCell.findStoryCell(dialogId) : null);
+                    return StoryRecorder.SourceView.fromStoryCell(dialogStoriesCell != null && !shouldHideMainStoryStrip() ?
+                            dialogStoriesCell.findStoryCell(dialogId) : null);
                 }
             })
             .open(null, true);
