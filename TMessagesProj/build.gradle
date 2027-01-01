@@ -133,8 +133,12 @@ def privateMod = providers.gradleProperty("modPrivate").getOrElse("false")
 if (!(privateMod in ["true", "false"])) {
     throw new GradleException("modPrivate must be true or false")
 }
-if (privateMod == "true" && providers.gradleProperty("APP_PACKAGE").getOrElse("") != "dev.temadark.m33messenger") {
+def appPackage = providers.gradleProperty("APP_PACKAGE").getOrElse("")
+if (privateMod == "true" && appPackage != "dev.temadark.m33messenger") {
     throw new GradleException("The private mod requires APP_PACKAGE=dev.temadark.m33messenger")
+}
+if (appPackage == "dev.temadark.m33messenger" && privateMod != "true") {
+    throw new GradleException("APP_PACKAGE=dev.temadark.m33messenger requires modPrivate=true")
 }
 
 android {
