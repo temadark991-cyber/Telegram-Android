@@ -287,4 +287,6 @@
     <string name="ModConfirmQuickGif">Отправить GIF?</string>
     <string name="ModHideMainStoryStrip">Скрыть ленту историй в чатах</string>
     <string name="ModHideMainStoryStripInfo">Скрывать только ленту историй вверху основного списка чатов. Истории доступны через аватары чатов и профилей, архив и кнопку публикации истории.</string>
+    <string name="ModDisableDoubleTapReactions">Отключить реакции двойным тапом</string>
+    <string name="ModDisableDoubleTapReactionsInfo">Не ставить реакции двойным нажатием на сообщение. Через обычное меню реакции по-прежнему доступны.</string>
 </resources>

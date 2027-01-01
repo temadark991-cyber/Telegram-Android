@@ -23,6 +23,7 @@ public class ModSettingsActivity extends UniversalFragment {
     private static final int ID_CONFIRM_OUTGOING_CALL = 2;
     private static final int ID_CONFIRM_QUICK_MEDIA_SEND = 3;
     private static final int ID_HIDE_MAIN_STORY_STRIP = 4;
+    private static final int ID_DISABLE_DOUBLE_TAP_REACTIONS = 5;
 
     @Override
     public boolean onFragmentCreate() {
@@ -71,6 +72,8 @@ public class ModSettingsActivity extends UniversalFragment {
         items.add(UItem.asShadow(getString(R.string.ModConfirmQuickMediaSendInfo)));
         items.add(UItem.asCheck(ID_HIDE_MAIN_STORY_STRIP, getString(R.string.ModHideMainStoryStrip)).setChecked(SharedSettings.hideMainStoryStrip.get()));
         items.add(UItem.asShadow(getString(R.string.ModHideMainStoryStripInfo)));
+        items.add(UItem.asCheck(ID_DISABLE_DOUBLE_TAP_REACTIONS, getString(R.string.ModDisableDoubleTapReactions)).setChecked(SharedSettings.disableDoubleTapReactions.get()));
+        items.add(UItem.asShadow(getString(R.string.ModDisableDoubleTapReactionsInfo)));
     }
 
     @Override
@@ -91,6 +94,9 @@ public class ModSettingsActivity extends UniversalFragment {
             case ID_HIDE_MAIN_STORY_STRIP:
                 SharedSettings.hideMainStoryStrip.toggle();
                 NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.modStoryStripChanged);
+                break;
+            case ID_DISABLE_DOUBLE_TAP_REACTIONS:
+                SharedSettings.disableDoubleTapReactions.toggle();
                 break;
             default:
                 return;
