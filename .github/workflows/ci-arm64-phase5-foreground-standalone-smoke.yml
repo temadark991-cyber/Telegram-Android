@@ -285,7 +285,8 @@ jobs:
             fi
           }
           verify_library_build_config() {
-            # AGP 9.5.2 JavaCompile.kt:75 and BundleLibraryClasses.kt:206-238 publish these exact Release artifacts.
+            # Actual Java-only diagnostic run 53111883879 observed the standalone library variant, not release.
+            # AGP 9.5.2 JavaCompile.kt:75 and BundleLibraryClasses.kt:206-238 publish these exact standalone artifacts.
             # Official gradle-9.5.2-sources.jar SHA256:
             # 9e4ef0e77719f3c6662dada9dffe5170887085a9d39e237eff370dd09cd8efa6.
             # Verify actual compiled constants, not source-file counts. Never print bytecode, strings, or values.
@@ -295,18 +296,18 @@ jobs:
 
           base = Path("TMessagesProj/build/intermediates")
           rel = "org/telegram/messenger/BuildConfig.class"
-          javac_root = base / "javac/release/compileReleaseJavaWithJavac/classes"
+          javac_root = base / "javac/standalone/compileStandaloneJavaWithJavac/classes"
           expected_class = javac_root / rel
-          jar_root = base / "compile_library_classes_jar/release/bundleLibCompileToJarRelease"
+          jar_root = base / "compile_library_classes_jar/standalone/bundleLibCompileToJarStandalone"
           expected_jar = jar_root / "classes.jar"
-          # Count only this fully qualified class in the precise Release producer's artifacts.
+          # Count only this fully qualified class in the actual standalone producer's artifacts.
           class_candidates = [p for p in javac_root.rglob("BuildConfig.class") if p.relative_to(javac_root).as_posix() == rel]
           jar_candidates = sorted(p for p in jar_root.glob("*.jar") if p.is_file())
-          print(f"Release BuildConfig artifacts: class_count={len(class_candidates)}, class_expected={expected_class.is_file()}, jar_count={len(jar_candidates)}, jar_expected={expected_jar.is_file()}")
+          print(f"Standalone BuildConfig artifacts: class_count={len(class_candidates)}, class_expected={expected_class.is_file()}, jar_count={len(jar_candidates)}, jar_expected={expected_jar.is_file()}")
           for p in (class_candidates + jar_candidates)[:6]:
-              print("  release artifact path: " + str(p.relative_to(base)))
+              print("  standalone artifact path: " + str(p.relative_to(base)))
           if class_candidates != [expected_class] or jar_candidates != [expected_jar]:
-              sys.exit("Missing or ambiguous precise Release BuildConfig class/compile jar")
+              sys.exit("Missing or ambiguous actual standalone BuildConfig class/compile jar")
 
           class ParseError(Exception):
               pass
@@ -387,15 +388,12 @@ jobs:
                           r.take(length)
                   if name not in required:
                       continue
-                  if flags & 0x19 != 0x19 or const is None:
-                      raise ParseError()
                   expected_desc, _ = required[name]
-                  if desc != expected_desc:
-                      raise ParseError()
+                  if flags & 0x19 != 0x19 or const is None or desc != expected_desc:
+                      values[name] = None
+                      continue
                   value = utf(entry(const, 8)) if desc == "Ljava/lang/String;" else entry(const, 3)
                   values[name] = (desc, value)
-              if values != required:
-                  raise ParseError()
               return values
 
           try:
@@ -405,8 +403,9 @@ jobs:
                   raise ParseError()
               required = {
                   "PRIVATE_MOD": ("Z", 1), "MOD_NO_PUSH": ("Z", 1),
-                  "DEBUG_VERSION": ("Z", 0), "DEBUG_PRIVATE_VERSION": ("Z", 0),
-                  "BUILD_TYPE": ("Ljava/lang/String;", "release"),
+                  "DEBUG": ("Z", 0), "DEBUG_VERSION": ("Z", 0), "DEBUG_PRIVATE_VERSION": ("Z", 0),
+                  "BUNDLE": ("Z", 0), "VERSION_NUM": ("I", 6),
+                  "BUILD_TYPE": ("Ljava/lang/String;", "standalone"),
                   "LIBRARY_PACKAGE_NAME": ("Ljava/lang/String;", "org.telegram.messenger"),
                   "M33_API_ID": ("I", int(api_id)), "M33_API_HASH": ("Ljava/lang/String;", api_hash),
               }
@@ -415,31 +414,44 @@ jobs:
                   if jar.namelist().count(rel) != 1:
                       raise ParseError()
                   jar_values = constants(jar.read(rel))
-              if javac_values != jar_values:
+              for name, expected in required.items():
+                  print(f"Standalone BuildConfig {name}: class_match={javac_values.get(name) == expected}, jar_match={jar_values.get(name) == expected}")
+              if javac_values != required or jar_values != required:
                   raise ParseError()
           except Exception:
-              sys.exit("Release BuildConfig bytecode constants invalid or do not match foreground/API inputs (values withheld)")
-          print("Release BuildConfig class and app-consumed compile jar flags/API values verified (values withheld)")
+              sys.exit("Actual standalone BuildConfig constants invalid or do not match foreground/API inputs (values withheld)")
+          print("Actual standalone BuildConfig class and app-consumed compile jar flags/API values verified (values withheld)")
           PY
           }
-          java_tasks=(:TMessagesProj:compileReleaseJavaWithJavac :TMessagesProj_AppStandalone:compileAfatStandaloneJavaWithJavac)
-          # Standalone R8 release task graph has not yet been executed. Prove
-          # the task names and only run Java preflight if no native graph entry.
+          java_tasks=(:TMessagesProj:compileStandaloneJavaWithJavac :TMessagesProj_AppStandalone:compileAfatStandaloneJavaWithJavac)
+          # Observed actual standalone library graph. Verify it and refuse native/R8 before Java artifact proof.
           run_gradle "Java task graph" --dry-run "${java_tasks[@]}"
-          grep -Eq '^:TMessagesProj:generateReleaseBuildConfig SKIPPED$' "$work/gradle.log"
-          grep -Eq '^:TMessagesProj:bundleLibCompileToJarRelease SKIPPED$' "$work/gradle.log"
-          if grep -Eq '^:[A-Za-z0-9_:.-]+(buildCMake|configureCMake|externalNativeBuild|buildNdkBuild|configureNdkBuild|generateJsonModel)' "$work/gradle.log"; then
-            echo "Java task graph includes native setup/build; skipping separate preflight."
-          elif grep -Eq '^:TMessagesProj:compileReleaseJavaWithJavac SKIPPED$' "$work/gradle.log" && grep -Eq '^:TMessagesProj_AppStandalone:compileAfatStandaloneJavaWithJavac SKIPPED$' "$work/gradle.log"; then
-            run_gradle "Java preflight" "${java_tasks[@]}"
-            verify_library_build_config
-            echo "Java preflight passed"
-          else
-            echo "Expected Java graph not confirmed; refusing unverified task graph" >&2
+          python3 - "$work/gradle.log" <<'PY'
+          import re,sys
+          from pathlib import Path
+          ansi=re.compile(r"\x1b\[[0-9;]*m")
+          records=[]
+          for line in Path(sys.argv[1]).read_text(errors="replace").splitlines():
+              m=re.fullmatch(r"(?:> Task )?(:[A-Za-z0-9_.:-]+)\s+(SKIPPED|UP-TO-DATE|NO-SOURCE|FROM-CACHE|FAILED|EXECUTED)",ansi.sub("",line).strip())
+              if m: records.append(m.groups())
+          print("Observed standalone Java dry-run task count:",len(records))
+          for task in (":TMessagesProj:generateStandaloneBuildConfig", ":TMessagesProj:compileStandaloneJavaWithJavac", ":TMessagesProj:bundleLibCompileToJarStandalone", ":TMessagesProj_AppStandalone:compileAfatStandaloneJavaWithJavac"):
+              count=sum(name==task for name,status in records)
+              print("Required task count:",task,count)
+              if count!=1: sys.exit("Missing or ambiguous required standalone Java graph task: "+task)
+          if any(name in {":TMessagesProj:generateReleaseBuildConfig",":TMessagesProj:compileReleaseJavaWithJavac",":TMessagesProj:bundleLibCompileToJarRelease"} for name,status in records):
+              sys.exit("Unexpected separate release library build in standalone Java graph")
+          if any(re.search(r"CMake|NdkBuild|externalNative|JsonModel|R8",name,re.I) for name,status in records):
+              sys.exit("Standalone Java preflight graph includes native/R8; refusing to build before verified Java artifacts")
+          PY
+          run_gradle "Standalone Java preflight" "${java_tasks[@]}"
+          verify_library_build_config
+          echo "Actual standalone Java preflight and BuildConfig proof passed; full R8 allowed"
+          run_gradle "Standalone task graph" --dry-run :TMessagesProj_AppStandalone:assembleAfatStandalone
+          if ! grep -Eq '^:TMessagesProj_AppStandalone:assembleAfatStandalone SKIPPED$' "$work/gradle.log"; then
+            echo "Required standalone assembly task not found in dry-run" >&2
             exit 1
           fi
-          run_gradle "Standalone task graph" --dry-run :TMessagesProj_AppStandalone:assembleAfatStandalone
-          grep -Eq '^:TMessagesProj_AppStandalone:assembleAfatStandalone SKIPPED$' "$work/gradle.log"
           # Official google-services 4.5.0 registers variants only for application/dynamic-feature, not Android libraries.
           app_google_tasks="$(grep -c '^:TMessagesProj_AppStandalone:processAfatStandaloneGoogleServices SKIPPED$' "$work/gradle.log" || true)"
           lib_google_tasks="$(grep -c '^:TMessagesProj:process[^ ]*GoogleServices SKIPPED$' "$work/gradle.log" || true)"
