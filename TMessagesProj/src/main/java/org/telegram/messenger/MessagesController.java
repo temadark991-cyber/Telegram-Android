@@ -118,6 +118,7 @@ import org.telegram.ui.bots.WebViewRequestProps;
 import org.telegram.ui.community.CommunityChatType;
 import org.telegram.ui.community.CommunityUtils;
 import org.telegram.utils.twidget.WidgetMedia;
+import org.telegram.utils.settings.SharedSettings;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -9557,6 +9558,10 @@ public class MessagesController extends BaseController implements NotificationCe
 
     public boolean sendTyping(long dialogId, long threadMsgId, int action, String emojicon, int classGuid) {
         if (action < 0 || action >= sendingTypings.length || dialogId == 0) {
+            return false;
+        }
+        // Only the optional text-composing indicator is hidden; leave every other action unchanged.
+        if (action == 0 && BuildConfig.PRIVATE_MOD && SharedSettings.hideOutgoingTyping.get()) {
             return false;
         }
         final long selfId = UserConfig.getInstance(UserConfig.selectedAccount).getClientUserId();

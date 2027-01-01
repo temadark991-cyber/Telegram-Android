@@ -38,6 +38,9 @@ public final class SharedSettings {
     public static final BooleanSetting backgroundOptimization =
         BooleanSetting.of("mod_background_optimization", isGalaxyM33(Build.MANUFACTURER, Build.MODEL));
 
+    public static final BooleanSetting hideOutgoingTyping =
+        BooleanSetting.of("mod_hide_outgoing_typing", false);
+
     private static boolean isGalaxyM33(String manufacturer, String model) {
         return "samsung".equalsIgnoreCase(manufacturer) &&
             ("SM-M336B".equalsIgnoreCase(model) || "SM-M336B/DS".equalsIgnoreCase(model) ||

@@ -12336,4 +12336,8 @@
     <string name="ModPerformanceTestRunning">The test is running. Keep using the app, or stop now. Open this item again to view the completed report.</string>
     <string name="ModPerformanceTestReportInfo">Numeric report. CPU time is summed across cores; heap peaks are sampled, not total process memory. A p95 of -1 means no frames or over 256 ms. Deadline counts are available on Android 12 and newer. Copying is manual; nothing is sent automatically.</string>
     <string name="ModPerformanceTestUnavailable">Unable to start the performance test.</string>
+    <string name="ModSettings">Mod Settings</string>
+    <string name="ModSettingsInfo">Local options for chats and calls</string>
+    <string name="ModHideOutgoingTyping">Hide Typing Indicator</string>
+    <string name="ModHideOutgoingTypingInfo">On this device, do not send the text typing indicator in any account. Sending messages, recording, uploads, calls and read receipts work as usual.</string>
 </resources>
