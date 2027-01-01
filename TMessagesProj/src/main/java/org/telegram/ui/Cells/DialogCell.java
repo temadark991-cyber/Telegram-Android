@@ -67,6 +67,7 @@ import org.telegram.messenger.ChatThemeController;
 import org.telegram.utils.code.highlight.CodeHighlighting;
 import org.telegram.utils.roundvideo.RoundVideoRenderer;
 import org.telegram.utils.roundvideo.RoundVideoTimeline;
+import org.telegram.utils.settings.SharedSettings;
 import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.DownloadController;
@@ -542,6 +543,9 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
     private boolean[] drawSpoiler = new boolean[3];
 
     public ImageReceiver avatarImage = new ImageReceiver(this);
+    private boolean listAvatarOptimizationEligible;
+    private boolean ordinaryUserAvatarBound;
+    private boolean ordinaryUserAvatarStatic;
     private PhotoBubbleClip bubbleClip;
     private AvatarDrawable avatarDrawable = new AvatarDrawable();
     private boolean animatingArchiveAvatar;
@@ -965,6 +969,31 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         return messageId;
     }
 
+    /** Only normal dialog-list adapters opt in, not search or explicit selection contexts. */
+    public void setListAvatarOptimizationEligible(boolean eligible) {
+        listAvatarOptimizationEligible = eligible;
+    }
+
+    private boolean shouldUseStaticListAvatar() {
+        return isDialogCell && listAvatarOptimizationEligible && SharedSettings.backgroundOptimization.get();
+    }
+
+    private void bindOrdinaryUserAvatar(TLGen_User user) {
+        boolean staticMode = shouldUseStaticListAvatar();
+        if (ordinaryUserAvatarStatic != staticMode) {
+            // The static fallback may share the image key with a playing video avatar.
+            // Clear previous keys and detached backup before changing the request mode.
+            avatarImage.setImageBitmap((Drawable) null);
+            ordinaryUserAvatarStatic = staticMode;
+        }
+        if (staticMode) {
+            avatarImage.setForUserOrChat(user, avatarDrawable);
+        } else {
+            avatarImage.setForUserOrChat(user, avatarDrawable, null, true, VectorAvatarThumbDrawable.TYPE_SMALL, false);
+        }
+        ordinaryUserAvatarBound = true;
+    }
+
     public void setPreloader(DialogsAdapter.DialogsPreloader preloader) {
         this.preloader = preloader;
     }
@@ -1008,6 +1037,9 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
+        if (ordinaryUserAvatarBound && user != null && ordinaryUserAvatarStatic != shouldUseStaticListAvatar()) {
+            bindOrdinaryUserAvatar(user);
+        }
         avatarImage.onAttachedToWindow();
         for (int i = 0; i < thumbImage.length; ++i) {
             thumbImage[i].onAttachedToWindow();
@@ -3317,6 +3349,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         ttlPeriod = 0;
 
         if (customDialog != null) {
+            ordinaryUserAvatarBound = false;
             lastMessageDate = customDialog.date;
             lastUnreadState = customDialog.unread_count != 0;
             unreadCount = customDialog.unread_count;
@@ -3584,6 +3617,9 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 }
 
                 if (!continueUpdate) {
+                    if (ordinaryUserAvatarBound && user != null && ordinaryUserAvatarStatic != shouldUseStaticListAvatar()) {
+                        bindOrdinaryUserAvatar(user);
+                    }
                     //if (invalidate) {
                         invalidate();
                    // }
@@ -3653,6 +3689,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
 
             drawCommunityAvatar = !insideCommunityList && ChatObject.isCommunity(chat) && isDialogCell;
 
+            ordinaryUserAvatarBound = false;
             if (currentDialogFolderId != 0) {
                 Theme.dialogs_archiveAvatarDrawable.setCallback(this);
                 avatarDrawable.setAvatarType(AvatarDrawable.AVATAR_TYPE_ARCHIVED);
@@ -3676,7 +3713,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                         avatarDrawable.setAvatarType(AvatarDrawable.AVATAR_TYPE_SAVED);
                         avatarImage.setImage(null, null, avatarDrawable, null, user, 0);
                     } else {
-                        avatarImage.setForUserOrChat(user, avatarDrawable, null, true, VectorAvatarThumbDrawable.TYPE_SMALL, false);
+                        bindOrdinaryUserAvatar(user);
                     }
                 } else if (chat != null) {
                     TLGen_Chat chat = this.chat;

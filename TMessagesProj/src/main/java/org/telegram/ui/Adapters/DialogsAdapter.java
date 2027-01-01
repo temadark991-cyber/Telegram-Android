@@ -1066,6 +1066,10 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
                     } else {
                         cell.setCustomMessage(null);
                     }
+                    cell.setListAvatarOptimizationEligible(!isOnlySelect && communityId == 0 &&
+                            (dialogsType == DialogsActivity.DIALOGS_TYPE_DEFAULT ||
+                                    dialogsType == DialogsActivity.DIALOGS_TYPE_FOLDER1 ||
+                                    dialogsType == DialogsActivity.DIALOGS_TYPE_FOLDER2));
                     cell.setDialog(dialog, dialogsType, folderId);
                     cell.checkHeight();
                     if (cell.collapsed != collapsedView) {
