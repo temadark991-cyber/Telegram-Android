@@ -26,6 +26,7 @@ public class ModSettingsActivity extends UniversalFragment {
     private static final int ID_DISABLE_DOUBLE_TAP_REACTIONS = 5;
     private static final int ID_MASK_OWN_PHONE_NUMBER = 6;
     private static final int ID_DISABLE_PULL_TO_NEXT = 7;
+    private static final int ID_HIDE_KEYBOARD_ON_CHAT_DRAG = 8;
 
     @Override
     public boolean onFragmentCreate() {
@@ -80,6 +81,8 @@ public class ModSettingsActivity extends UniversalFragment {
         items.add(UItem.asShadow(getString(R.string.ModMaskOwnPhoneNumberInfo)));
         items.add(UItem.asCheck(ID_DISABLE_PULL_TO_NEXT, getString(R.string.ModDisablePullToNext)).setChecked(SharedSettings.disablePullToNext.get()));
         items.add(UItem.asShadow(getString(R.string.ModDisablePullToNextInfo)));
+        items.add(UItem.asCheck(ID_HIDE_KEYBOARD_ON_CHAT_DRAG, getString(R.string.ModHideKeyboardOnChatDrag)).setChecked(SharedSettings.hideKeyboardOnChatDrag.get()));
+        items.add(UItem.asShadow(getString(R.string.ModHideKeyboardOnChatDragInfo)));
     }
 
     @Override
@@ -111,6 +114,9 @@ public class ModSettingsActivity extends UniversalFragment {
             case ID_DISABLE_PULL_TO_NEXT:
                 boolean pullToNextDisabled = SharedSettings.disablePullToNext.toggle();
                 NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.modPullToNextChanged, pullToNextDisabled);
+                break;
+            case ID_HIDE_KEYBOARD_ON_CHAT_DRAG:
+                SharedSettings.hideKeyboardOnChatDrag.toggle();
                 break;
             default:
                 return;

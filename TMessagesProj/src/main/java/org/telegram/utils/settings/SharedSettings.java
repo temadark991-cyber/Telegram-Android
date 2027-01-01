@@ -59,6 +59,9 @@ public final class SharedSettings {
     public static final BooleanSetting disablePullToNext =
         BooleanSetting.of("mod_disable_pull_to_next", false);
 
+    public static final BooleanSetting hideKeyboardOnChatDrag =
+        BooleanSetting.of("mod_hide_keyboard_on_chat_drag", false);
+
     private static boolean isGalaxyM33(String manufacturer, String model) {
         return "samsung".equalsIgnoreCase(manufacturer) &&
             ("SM-M336B".equalsIgnoreCase(model) || "SM-M336B/DS".equalsIgnoreCase(model) ||

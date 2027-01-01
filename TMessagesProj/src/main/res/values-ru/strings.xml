@@ -294,4 +294,6 @@
     <string name="ModOwnPhoneNumberMasked">Номер скрыт</string>
     <string name="ModDisablePullToNext">Отключить переход к следующему непрочитанному</string>
     <string name="ModDisablePullToNextInfo">Не открывать следующий непрочитанный канал или тему при дополнительном свайпе в конце текущего. Обычная прокрутка, ответы и ручная навигация не меняются.</string>
+    <string name="ModHideKeyboardOnChatDrag">Скрывать клавиатуру при прокрутке чата</string>
+    <string name="ModHideKeyboardOnChatDragInfo">При ручной прокрутке сообщений скрывать клавиатуру ввода. Черновики сохраняются. Поиск, редактирование, запись голоса и всплывающие клавиатуры не меняются.</string>
 </resources>

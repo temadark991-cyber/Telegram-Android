@@ -19786,6 +19786,28 @@ public class ChatActivityEnterView extends FrameLayout implements
         AndroidUtilities.hideKeyboard(messageEditText);
     }
 
+    /** Called only by the optional manual main chat drag path; keep all composer state as-is. */
+    public void hideTextKeyboardForModDrag() {
+        if (!BuildConfig.PRIVATE_MOD || !SharedSettings.hideKeyboardOnChatDrag.get() ||
+                destroyed || isPaused || !isAttachedToWindow() || !isShown() ||
+                !keyboardVisible || waitingForKeyboardOpen || waitingForKeyboardOpenAfterAnimation ||
+                isPopupShowing() || senderSelectPopupWindow != null || botCommandsMenuIsShowing() ||
+                parentFragment == null || BaseFragment.hasSheets(parentFragment) ||
+                editingMessageObject != null || editingCaption || richDraftActive || isStories || isLiveComment ||
+                isRecordingAudioVideo() || dictHoldMode || voiceTextMode || voiceTextPanel != null ||
+                dictation != null && dictation.isActive() || voiceLiveClipPending ||
+                audioToSend != null || videoToSendMessageObject != null ||
+                messageEditText == null || !messageEditText.hasFocus() ||
+                parentActivity == null || parentActivity.isFinishing() || parentActivity.isDestroyed() ||
+                parentActivity.getCurrentFocus() != messageEditText ||
+                messageEditText.getSelectionStart() < 0 ||
+                messageEditText.getSelectionStart() != messageEditText.getSelectionEnd() ||
+                AndroidUtilities.isAccessibilityScreenReaderEnabled()) {
+            return;
+        }
+        closeKeyboard();
+    }
+
     public boolean isPopupShowing() {
         return emojiViewVisible || botKeyboardViewVisible;
     }
