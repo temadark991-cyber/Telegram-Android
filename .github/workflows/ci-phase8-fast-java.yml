@@ -1,0 +1,308 @@
+# Fast Java/resource benchmark only: exact reviewed Phase8 code, private isolation ON.
+# No Android APK, native/CMake/R8 compilation, real credentials or artifact uploads.
+# Full native/milestone/package verification belongs to the existing ARM64 workflows.
+name: Telegram 13.5.0 M33 Phase8 fast Java and resources benchmark
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['mod/perf-m33-phase8-fast-java']
+    paths: ['.github/workflows/ci-phase8-fast-java.yml']
+
+env:
+  TELEGRAM_REPOSITORY: temadark991-cyber/Telegram-Android
+  TELEGRAM_COMMIT: 4c7337216caa5ef44db136cd709cdd294c086419
+  M33_FINAL_PACKAGE: dev.temadark.m33messenger.web
+
+permissions:
+  contents: read
+
+concurrency:
+  group: telegram-13-5-m33-phase8-fast-java-benchmark
+  cancel-in-progress: false
+
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Require authorized public synthetic benchmark branch
+        shell: bash
+        env:
+          EVENT_PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          test "$GITHUB_REPOSITORY" = 'temadark991-cyber/Telegram-Android'
+          test "$GITHUB_REF" = 'refs/heads/mod/perf-m33-phase8-fast-java'
+          test "$EVENT_PRIVATE" = 'false'
+          case "$GITHUB_EVENT_NAME" in push|workflow_dispatch) ;; *) exit 1 ;; esac
+          echo "BENCHMARK_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+          df -h "$GITHUB_WORKSPACE"
+          free -h
+
+      # Official actions, full commit SHA pins verified against their own repositories.
+      - name: Checkout pinned compile source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: ${{ env.TELEGRAM_REPOSITORY }}
+          ref: ${{ env.TELEGRAM_COMMIT }}
+          path: upstream
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Fetch pinned native submodules
+        working-directory: upstream
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$TELEGRAM_COMMIT"
+          git submodule update --init --recursive --depth=1 --jobs=2
+          git submodule status --recursive
+          df -h "${GITHUB_WORKSPACE}"
+          du -sh .
+
+      - name: Set up Java 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+          overwrite-settings: false
+
+      # Only public downloaded dependency artifacts; never Gradle build-cache, workspace outputs, native outputs,
+      # Gradle configuration cache, signing data, or any secret. No restore-keys; no private workflow uses this key.
+      - name: Compute public dependency-only cache key
+        id: dependency_key
+        working-directory: upstream
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os, subprocess, hashlib
+          from pathlib import Path
+          records = subprocess.check_output(["git", "ls-files", "-z"]).split(b"\0")
+          h = hashlib.sha256()
+          count = 0
+          for raw in sorted(records):
+              if not raw:
+                  continue
+              name = os.fsdecode(raw)
+              path = Path(name)
+              if not path.is_file():
+                  continue
+              if name.startswith("buildSrc/") or name in {"gradle.properties", "gradle/wrapper/gradle-wrapper.jar", "gradle/wrapper/gradle-wrapper.properties"} or name.endswith((".gradle", ".gradle.kts", ".versions.toml", "gradle.properties")):
+                  data = path.read_bytes()
+                  h.update(raw + b"\0" + hashlib.sha256(data).digest())
+                  count += 1
+          if count < 10:
+              raise SystemExit("Insufficient Gradle configuration inputs for cache key")
+          h.update(subprocess.check_output(["git", "submodule", "status", "--recursive"]))
+          key = "m33-public-synthetic-java-only-v1-phase8bench-linux-" + h.hexdigest()
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write("key=" + key + "\n")
+          print(f"Dependency configuration inputs hashed: {count}")
+          PY
+
+      # actions/cache v6.1.0, exact official tag commit; public repo, unique benchmark scope.
+      - name: Restore downloaded dependency artifacts only (optional)
+        id: dependency_cache
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.gradle/caches/modules-2/files-2.1
+          key: ${{ steps.dependency_key.outputs.key }}
+
+      - name: Install exact Android toolchain
+        shell: bash
+        run: |
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK missing on runner}}"
+          sdkmanager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager" ]]; then
+            sdkmanager="$(command -v sdkmanager)"
+          fi
+          # Keep the sdkmanager exit code; yes may otherwise fail with SIGPIPE.
+          (set +o pipefail; yes | "$sdkmanager" --sdk_root="$sdk_root" --licenses)
+          "$sdkmanager" --sdk_root="$sdk_root" --install \
+            "platform-tools" "platforms;android-36" "build-tools;36.0.0" \
+            "ndk;27.2.12479018" "cmake;3.22.1"
+          java -version
+          df -h "${GITHUB_WORKSPACE}"
+
+      - name: Guard reviewed source and use private isolation ARM64 fixture (checkout only)
+        working-directory: upstream
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+
+          guards = {
+              "TMessagesProj/build.gradle": "70cd32eb9923cc4eb43c58466d08aa9ba75c8b38",
+              "TMessagesProj_AppStandalone/build.gradle": "8f7045bf1a23c42b9ea66df8076651d49a7bc290",
+              "TMessagesProj/src/main/AndroidManifest.xml": "c71a4cb2d15d4b7b32e5f4fddbcad6a66a372d30",
+              "TMessagesProj/src/main/res/xml/private_mod_data_extraction_rules.xml": "4d7b9f07accbc7d12687c22de67c4782c89c5862",
+              "TMessagesProj/google-services.json": "640e841b2d2e2a72fe79193ea0130161fb291b2a",
+              "TMessagesProj_AppStandalone/google-services.json": "640e841b2d2e2a72fe79193ea0130161fb291b2a",
+          }
+          for name, blob in guards.items():
+              if subprocess.check_output(["git", "hash-object", name], text=True).strip() != blob:
+                  raise SystemExit("Reviewed preimage changed: " + name)
+          lib = Path("TMessagesProj/build.gradle")
+          app = Path("TMessagesProj_AppStandalone/build.gradle")
+          lib_text = lib.read_text()
+          app_text = app.read_text()
+          assert "PRIVATE_MOD" in lib_text and "modPrivate" in lib_text
+          anchor = "    defaultConfig {\n        minSdk 23"
+          assert lib_text.count(anchor) == 1
+          lib.write_text(lib_text.replace(anchor, '    defaultConfig {\n        ndk { abiFilters "arm64-v8a" }\n        minSdk 23'))
+          anchor = '                abiFilters "armeabi-v7a", "arm64-v8a", "x86", "x86_64"'
+          assert app_text.count(anchor) == 1
+          app.write_text(app_text.replace(anchor, '                abiFilters "arm64-v8a"'))
+          # Entirely synthetic, nonfunctional Firebase fixture for the Gradle
+          # plugin's package-name check. No real Firebase/Google credentials.
+          package = os.environ["M33_FINAL_PACKAGE"]
+          assert package == "dev.temadark.m33messenger.web"
+          def client(name, index):
+              return {
+                  "client_info": {
+                      "mobilesdk_app_id": f"1:100000000001:android:{index:024d}",
+                      "android_client_info": {"package_name": name},
+                  },
+                  "oauth_client": [],
+                  "api_key": [{"current_key": "NOT_A_REAL_API_KEY_COMPILE_ONLY"}],
+                  "services": {"appinvite_service": {"other_platform_oauth_client": []}},
+              }
+          fixture = {
+              "project_info": {
+                  "project_number": "100000000001",
+                  "project_id": "m33-compile-fixture",
+                  "storage_bucket": "m33-compile-fixture.invalid",
+              },
+              "client": [client(package, 1), client("org.telegram.messenger", 2)],
+              "configuration_version": "1",
+          }
+          for p in (Path("TMessagesProj/google-services.json"), Path("TMessagesProj_AppStandalone/google-services.json")):
+              p.write_text(json.dumps(fixture, indent=2) + "\n")
+          print("Guarded ARM64 filter and synthetic package fixture prepared; no APK will be built")
+          PY
+          git diff --check
+          git diff --stat -- TMessagesProj/build.gradle TMessagesProj_AppStandalone/build.gradle TMessagesProj/google-services.json TMessagesProj_AppStandalone/google-services.json
+
+      - name: Validate Phase8 resource keys and translations
+        working-directory: upstream
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import re, xml.etree.ElementTree as ET
+          from pathlib import Path
+          base=Path("TMessagesProj/src/main")
+          ui=base/"java/org/telegram/ui/ModSettingsActivity.java"
+          required=set(re.findall(r"R\.string\.((?:Mod|M33)[A-Z]\w*)",ui.read_text()))
+          required.update({"ModDisableDoubleTapReactions","ModDisableDoubleTapReactionsInfo","ModMaskOwnPhoneNumber","ModMaskOwnPhoneNumberInfo","ModOwnPhoneNumberMasked"})
+          if len(required)<5:
+              raise SystemExit("Missing reviewed mod resource keys")
+          for locale in ("values","values-ru"):
+              root=ET.parse(base/"res"/locale/"strings.xml").getroot()
+              if root.tag!="resources":
+                  raise SystemExit("Unexpected resources root")
+              for name in sorted(required):
+                  matches=[e for e in root.findall("string") if e.get("name")==name]
+                  if len(matches)!=1 or not "".join(matches[0].itertext()).strip():
+                      raise SystemExit("Missing/duplicate/empty translation: "+locale+"/"+name)
+          print("Mod resource keys and EN/RU translations verified:",len(required))
+          PY
+
+      - name: Confirm no-native Gradle graph then compile Java and link Android resources
+        working-directory: upstream
+        shell: bash
+        run: |
+          set +x
+          umask 077
+          work="$RUNNER_TEMP/m33-fast-java"
+          mkdir -p "$work"
+          trap 'rm -rf -- "$work"' EXIT
+          opts=(--no-daemon --no-parallel --max-workers=2 --console=plain --no-build-cache --no-configuration-cache -PmodPrivate=true -PAPP_PACKAGE=dev.temadark.m33messenger)
+          tasks=(:TMessagesProj:compileDebugJavaWithJavac :TMessagesProj_AppStandalone:compileAfatDebugJavaWithJavac :TMessagesProj_AppStandalone:processAfatDebugResources)
+          dry_started=$(date +%s)
+          if ! ./gradlew "${opts[@]}" --dry-run "${tasks[@]}" >"$work/graph.log" 2>&1; then
+            echo "Java/resource dry-run failed; bounded synthetic log follows" >&2
+            tail -n 30 "$work/graph.log"
+            exit 1
+          fi
+          echo "BENCHMARK_DRY_SECONDS=$(( $(date +%s) - dry_started ))" >> "$GITHUB_ENV"
+          python3 - "$work/graph.log" <<'PY'
+          import sys,re
+          from pathlib import Path
+          ansi=re.compile(r"\x1b\[[0-9;]*m")
+          records=[]
+          for line in Path(sys.argv[1]).read_text(errors="replace").splitlines():
+              m=re.fullmatch(r"(?:> Task )?(:[A-Za-z0-9_.:-]+)\s+(SKIPPED|UP-TO-DATE|NO-SOURCE|FROM-CACHE|FAILED|EXECUTED)",ansi.sub("",line).strip())
+              if m:records.append(m.groups())
+          print("Dry-run task count:",len(records))
+          selected=[a for a,b in records if a.startswith((":TMessagesProj:",":TMessagesProj_AppStandalone:")) and re.search(r"BuildConfig|JavaWithJavac|Lib.*(?:Jar|Dir)|GoogleServices|[Mm]anifest|[Rr]esources|CMake|Native|R8",a)]
+          for a in selected[:40]:print(" task:",a)
+          required=(":TMessagesProj:compileDebugJavaWithJavac",":TMessagesProj_AppStandalone:compileAfatDebugJavaWithJavac",":TMessagesProj_AppStandalone:processAfatDebugResources",":TMessagesProj_AppStandalone:processAfatDebugGoogleServices")
+          for task in required:
+              if sum(a==task for a,b in records)!=1:sys.exit("Missing or ambiguous required task: "+task)
+          if any(re.search(r"CMake|NdkBuild|externalNative|JsonModel|R8|assemble|packageAfatDebug$|packageDebug$|merge.*NativeLibs",a,re.I) for a,b in records):
+              sys.exit("Graph contains native, R8, or APK assembly task; refusing benchmark build")
+          print("Dry-run Java/resource-only graph verified; no native, R8 or packaging tasks")
+          PY
+          compile_started=$(date +%s)
+          if ! ./gradlew "${opts[@]}" "${tasks[@]}" >"$work/build.log" 2>&1; then
+            echo "Java/resource compile failed; bounded synthetic log follows" >&2
+            tail -n 45 "$work/build.log"
+            exit 1
+          fi
+          compile_seconds=$(( $(date +%s) - compile_started ))
+          echo "BENCHMARK_COMPILE_SECONDS=$compile_seconds" >> "$GITHUB_ENV"
+          echo "Java and resources compile elapsed seconds: $compile_seconds"
+          python3 - "$work/build.log" <<'PY'
+          import sys,re
+          from pathlib import Path
+          ansi=re.compile(r"\x1b\[[0-9;]*m")
+          records=[]; summary=[]
+          for raw in Path(sys.argv[1]).read_text(errors="replace").splitlines():
+              line=ansi.sub("",raw).strip()
+              m=re.fullmatch(r"> Task (:[A-Za-z0-9_.:-]+)(?:\s+(UP-TO-DATE|NO-SOURCE|FROM-CACHE|SKIPPED|FAILED))?",line)
+              if m:records.append((m.group(1),m.group(2) or "EXECUTED"))
+              if re.fullmatch(r"BUILD SUCCESSFUL in [0-9ms h]+",line):summary.append(line)
+          required=(":TMessagesProj:compileDebugJavaWithJavac",":TMessagesProj_AppStandalone:compileAfatDebugJavaWithJavac",":TMessagesProj_AppStandalone:processAfatDebugResources",":TMessagesProj_AppStandalone:processAfatDebugGoogleServices")
+          for task in required:
+              statuses=[status for name,status in records if name==task]
+              print("Completed task",task,"statuses",statuses)
+              if len(statuses)!=1 or statuses[0] not in {"EXECUTED","UP-TO-DATE"}:sys.exit("Required task did not successfully execute: "+task)
+          if any(re.search(r"CMake|NdkBuild|externalNative|JsonModel|R8|assemble|packageAfatDebug$|packageDebug$|merge.*NativeLibs",a,re.I) for a,b in records):
+              sys.exit("Unexpected native/R8/APK task in actual execution")
+          if list(Path("TMessagesProj_AppStandalone/build/outputs").rglob("*.apk")):
+              sys.exit("Unexpected APK output; benchmark must not build an APK")
+          if not summary:sys.exit("Gradle success summary absent")
+          print(summary[-1]);print("Java + resource linking verified; no APK produced")
+          PY
+
+      - name: Save public downloaded dependency artifacts only (optional)
+        if: success() && steps.dependency_cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.gradle/caches/modules-2/files-2.1
+          key: ${{ steps.dependency_key.outputs.key }}
+
+      - name: Report benchmark elapsed times and cache status
+        if: always()
+        shell: bash
+        env:
+          CACHE_HIT: ${{ steps.dependency_cache.outputs.cache-hit }}
+        run: |
+          started="${BENCHMARK_STARTED:-$(date +%s)}"
+          overall=$(( $(date +%s) - started ))
+          dry="${BENCHMARK_DRY_SECONDS:-not-completed}"
+          compile="${BENCHMARK_COMPILE_SECONDS:-not-completed}"
+          echo "Benchmark total seconds: $overall; dry-run seconds: $dry; compile+link seconds: $compile; dependency cache hit: ${CACHE_HIT:-false}"
+          {
+            echo '### Fast Java + Android resources benchmark'
+            echo "- Total job work seconds: $overall"
+            echo "- Dry-run seconds: $dry"
+            echo "- Java compile and resource link seconds: $compile"
+            echo "- Public dependency cache hit: ${CACHE_HIT:-false}"
+            echo '- No APK, CMake/native, R8, signing, or artifact publication. Full ARM64 milestone CI remains separate.'
+          } >> "$GITHUB_STEP_SUMMARY"
+          df -h "$GITHUB_WORKSPACE"
