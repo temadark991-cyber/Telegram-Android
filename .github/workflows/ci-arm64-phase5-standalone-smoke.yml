@@ -235,7 +235,7 @@ jobs:
           mmain = main_manifest.read_text()
           for name, value in (("allowBackup", "modAllowBackup"), ("restoreAnyVersion", "modAllowBackup"),
                               ("fullBackupContent", "modFullBackupContent"), ("dataExtractionRules", "modDataExtractionRules")):
-              if f'android:{name}="${{{value}}}"' not in mmain:
+              if (f'android:{name}="' + "$" + "{" + value + '}"') not in mmain:
                   die("Required Phase5 backup/restore manifest placeholder missing")
           if mmain.count('android:enabled="${modSystemContactsEnabled}"') != 3 or mmain.count('android:exported="${modSystemContactsEnabled}"') != 3 or 'android:mimeType="${modContactProfileMime}"' not in mmain:
               die("Required Phase5 Android contact authority isolation missing")
