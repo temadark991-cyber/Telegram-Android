@@ -145,6 +145,7 @@ import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.utils.pip.PipCoordinator;
+import org.telegram.utils.settings.SharedSettings;
 import org.telegram.messenger.utils.FrameMetricsOverlayView;
 import org.telegram.messenger.utils.PerformanceTestSession;
 import org.telegram.messenger.utils.LeakDetector;
@@ -408,7 +409,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         if (Build.VERSION.SDK_INT < 24 || !performanceTestForeground || isFinishing() || isPerformanceTestRunning()) {
             return false;
         }
-        PerformanceTestSession session = PerformanceTestSession.start(getWindow());
+        PerformanceTestSession session = PerformanceTestSession.start(getWindow(), SharedSettings.backgroundOptimization.get());
         if (session == null) {
             return false;
         }

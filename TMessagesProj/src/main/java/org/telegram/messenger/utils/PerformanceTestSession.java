@@ -29,6 +29,7 @@ public final class PerformanceTestSession {
     private final long[] frameHistogram = new long[HISTOGRAM_MS + 2];
     private final long started;
     private final long cpuStarted;
+    private final boolean optimizationEnabled;
     private Window window;
     private HandlerThread thread;
     private Handler worker;
@@ -58,18 +59,19 @@ public final class PerformanceTestSession {
         }
     };
 
-    private PerformanceTestSession(Window window) {
+    private PerformanceTestSession(Window window, boolean optimizationEnabled) {
         this.window = window;
-        started = SystemClock.elapsedRealtime();
+        this.optimizationEnabled = optimizationEnabled;
         cpuStarted = Process.getElapsedCpuTime();
+        started = SystemClock.elapsedRealtime();
     }
 
     /** Must be called on the main thread with a foreground, hardware-accelerated window. */
-    public static PerformanceTestSession start(Window window) {
+    public static PerformanceTestSession start(Window window, boolean optimizationEnabled) {
         if (Build.VERSION.SDK_INT < 24 || window == null || !window.getDecorView().isHardwareAccelerated()) {
             return null;
         }
-        PerformanceTestSession session = new PerformanceTestSession(window);
+        PerformanceTestSession session = new PerformanceTestSession(window, optimizationEnabled);
         try {
             session.thread = new HandlerThread("PerformanceTest");
             session.thread.start();
@@ -134,6 +136,11 @@ public final class PerformanceTestSession {
         Runtime runtime = Runtime.getRuntime();
         long javaHeap = Math.max(0, runtime.totalMemory() - runtime.freeMemory());
         long nativeHeap = Math.max(0, Debug.getNativeHeapAllocatedSize());
+        synchronized (this) {
+            if (!withinLimit(SystemClock.elapsedRealtime())) {
+                return false;
+            }
+        }
         long cpu = Process.getElapsedCpuTime();
         long now = SystemClock.elapsedRealtime();
         synchronized (this) {
@@ -163,8 +170,12 @@ public final class PerformanceTestSession {
             }
             running = false;
             long now = SystemClock.elapsedRealtime();
+            if (now - started < LIMIT_MS) {
+                long cpu = Process.getElapsedCpuTime();
+                now = SystemClock.elapsedRealtime();
+                recordCpu(cpu, now);
+            }
             durationMs = Math.max(0, Math.min(LIMIT_MS, now - started));
-            recordCpu(Process.getElapsedCpuTime(), now);
             report = buildReport();
         }
         main.removeCallbacks(timeout);
@@ -203,11 +214,11 @@ public final class PerformanceTestSession {
 
     private String buildReport() {
         // Fixed whitelist of numeric aggregates; no wall-clock timestamp or runtime identifiers.
-        return String.format(Locale.US, "schema=1\nduration_ms=%d\ncpu_time_ms=%d\ncpu_wall_ms=%d\n"
+        return String.format(Locale.US, "schema=1\noptimization_enabled=%d\nduration_ms=%d\ncpu_time_ms=%d\ncpu_wall_ms=%d\n"
                         + "memory_samples=%d\njava_heap_peak_bytes=%d\nnative_heap_peak_bytes=%d\n"
                         + "frames=%d\nfirst_draw_frames=%d\ndropped_reports=%d\nframe_p95_ms_upper=%d\n"
                         + "frames_over_256ms=%d\ndeadline_frames=%d\nmissed_deadlines=%d",
-                durationMs, cpuMs, cpuWallMs, memorySamples, javaHeapPeakBytes, nativeHeapPeakBytes,
+                optimizationEnabled ? 1 : 0, durationMs, cpuMs, cpuWallMs, memorySamples, javaHeapPeakBytes, nativeHeapPeakBytes,
                 frames, firstDraws, droppedReports, percentile95UpperMs(), frameHistogram[HISTOGRAM_MS + 1],
                 deadlineFrames, missedDeadlines);
     }

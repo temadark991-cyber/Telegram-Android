@@ -166,6 +166,12 @@ public class LiteModeSettingsActivity extends BaseFragment {
                     editor.commit();
                     ((TextCell) view).setChecked(!animations);
                 } else if (item.type == SWITCH_TYPE_BACKGROUND_OPTIMIZATION) {
+                    if (getParentActivity() instanceof LaunchActivity) {
+                        LaunchActivity activity = (LaunchActivity) getParentActivity();
+                        if (activity.isPerformanceTestRunning()) {
+                            activity.stopPerformanceTest();
+                        }
+                    }
                     ((TextCell) view).setChecked(SharedSettings.backgroundOptimization.toggle());
                     Choreographer60FpsContent.ensureRunningIfInitialized();
                     NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.modPerformanceOptimizationChanged);
