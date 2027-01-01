@@ -319,14 +319,25 @@ jobs:
         submodules=hashlib.sha256(json.dumps(sorted(records),separators=(',',':')).encode()).hexdigest()
         sdk=Path(os.environ.get('ANDROID_HOME') or os.environ['ANDROID_SDK_ROOT']).resolve();ndk=sdk/'ndk/27.2.12479018';cmake=sdk/'cmake/3.22.1';binpath=ndk/'toolchains/llvm/prebuilt/linux-x86_64/bin'
         require(re.search(r'^Pkg.Revision\s*=\s*27\.2\.12479018\s*$',(ndk/'source.properties').read_text(),re.M),'NDK revision mismatch')
-        require(cmd(str(cmake/'bin/cmake'),'--version').splitlines()[0]=='cmake version 3.22.1','CMake version mismatch')
+        # Google SDK repository2-1.xml cmake;3.22.1 Linux archive:
+        # fd0a48b4a758310df8c7aa51f59840ed48fe7ed8 SHA1, verified 22,308,647 bytes,
+        # SHA256 9196644852a978012caf7a4067ba1898debf6cc204c3341562771e31080d6869.
+        # Android uses package revision 3.22.1 but executable embeds 3.22.1-g37088a8.
+        cmake_props=dict((k.strip(),v.strip()) for k,v in (line.split('=',1) for line in (cmake/'source.properties').read_text().splitlines() if '=' in line))
+        require(cmake_props.get('Pkg.Revision')=='3.22.1' and cmake_props.get('Pkg.Path')=='cmake;3.22.1','CMake SDK package revision/path mismatch')
+        cmake_hash=sha(cmake/'bin/cmake');ninja_hash=sha(cmake/'bin/ninja')
+        require(cmake_hash=='c8c39aee0443330e9b1866e1d85cc2405a4eec5dfbb468c5017c3eaecb4964f5','CMake executable differs from official SDK archive')
+        require(ninja_hash=='6fa84be1efc3ab25d1cf397d0bb35891e5f99316a35d89cd8c04be5898730174','Ninja executable differs from official SDK archive')
+        cmake_version=cmd(str(cmake/'bin/cmake'),'--version').splitlines()[0]
+        require(0<len(cmake_version)<128,'Official SDK CMake executable version output absent or excessive')
+        print('Verified official SDK CMake package/executable/Ninja:',cmake_version)
         require((sdk/'platforms/android-36/android.jar').is_file() and (sdk/'build-tools/36.0.0/aapt2').is_file(),'SDK missing')
         require('gradle-9.9.2-' in Path('gradle/wrapper/gradle-wrapper.properties').read_text(),'Gradle wrapper mismatch')
         require("classpath 'com.android.tools.build:gradle:9.5.2'" in Path('build.gradle').read_text(),'AGP mismatch')
         require('version "17' in subprocess.check_output(['java','-version'],stderr=subprocess.STDOUT,text=True),'JDK mismatch')
         inputs={n:cmd('git','hash-object',n) for n in ('build.gradle','settings.gradle','gradle/wrapper/gradle-wrapper.properties','.gitmodules','TMessagesProj/jni/CMakeLists.txt','TMessagesProj/build.gradle','TMessagesProj_AppStandalone/build.gradle','gradle.properties')}
         require(inputs['TMessagesProj/jni/CMakeLists.txt']=='607006ba680dce0814323ba6c6e354cf50f43728','Native CMakeLists changed')
-        toolchain={'ndk':'27.2.12479018','cmake':'3.22.1','sdk':'36','build_tools':'36.0.0','gradle':'9.9.2','agp':'9.5.2','jdk_major':17,'clang_sha256':sha(binpath/'clang'),'strip_sha256':sha(binpath/'llvm-strip'),'readelf_sha256':sha(binpath/'llvm-readelf'),'cmake_sha256':sha(cmake/'bin/cmake'),'ninja_sha256':sha(cmake/'bin/ninja')}
+        toolchain={'ndk':'27.2.12479018','cmake':'3.22.1','sdk':'36','build_tools':'36.0.0','gradle':'9.9.2','agp':'9.5.2','jdk_major':17,'clang_sha256':sha(binpath/'clang'),'strip_sha256':sha(binpath/'llvm-strip'),'readelf_sha256':sha(binpath/'llvm-readelf'),'cmake_sha256':cmake_hash,'ninja_sha256':ninja_hash,'cmake_executable_version':cmake_version,'cmake_sdk_archive_sha256':'9196644852a978012caf7a4067ba1898debf6cc204c3341562771e31080d6869'}
         expected={'schema':1,'source_repo':repo,'source_sha':source,'source_tree':'7a0f1746d601dcddea3f9238b1d05a49551031cf','native_tree':'1a0c13d74bd8e3137a1b885fdedb18812fecb18d','submodules_sha256':submodules,'submodule_count':len(records),'inputs':inputs,'toolchain':toolchain,'variant':'standalone','cmake_build_type':'RelWithDebInfo','abi':'arm64-v8a','android_platform':'android-23','android_stl':'c++_static','targets':['tmessages.49','twidget'],'strip_mode':'--strip-unneeded'}
         LIBS=('libtmessages.49.so','libtwidget.so')
         sysroot=ndk/'toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/23'
@@ -461,14 +472,25 @@ jobs:
         submodules=hashlib.sha256(json.dumps(sorted(records),separators=(',',':')).encode()).hexdigest()
         sdk=Path(os.environ.get('ANDROID_HOME') or os.environ['ANDROID_SDK_ROOT']).resolve();ndk=sdk/'ndk/27.2.12479018';cmake=sdk/'cmake/3.22.1';binpath=ndk/'toolchains/llvm/prebuilt/linux-x86_64/bin'
         require(re.search(r'^Pkg.Revision\s*=\s*27\.2\.12479018\s*$',(ndk/'source.properties').read_text(),re.M),'NDK revision mismatch')
-        require(cmd(str(cmake/'bin/cmake'),'--version').splitlines()[0]=='cmake version 3.22.1','CMake version mismatch')
+        # Google SDK repository2-1.xml cmake;3.22.1 Linux archive:
+        # fd0a48b4a758310df8c7aa51f59840ed48fe7ed8 SHA1, verified 22,308,647 bytes,
+        # SHA256 9196644852a978012caf7a4067ba1898debf6cc204c3341562771e31080d6869.
+        # Android uses package revision 3.22.1 but executable embeds 3.22.1-g37088a8.
+        cmake_props=dict((k.strip(),v.strip()) for k,v in (line.split('=',1) for line in (cmake/'source.properties').read_text().splitlines() if '=' in line))
+        require(cmake_props.get('Pkg.Revision')=='3.22.1' and cmake_props.get('Pkg.Path')=='cmake;3.22.1','CMake SDK package revision/path mismatch')
+        cmake_hash=sha(cmake/'bin/cmake');ninja_hash=sha(cmake/'bin/ninja')
+        require(cmake_hash=='c8c39aee0443330e9b1866e1d85cc2405a4eec5dfbb468c5017c3eaecb4964f5','CMake executable differs from official SDK archive')
+        require(ninja_hash=='6fa84be1efc3ab25d1cf397d0bb35891e5f99316a35d89cd8c04be5898730174','Ninja executable differs from official SDK archive')
+        cmake_version=cmd(str(cmake/'bin/cmake'),'--version').splitlines()[0]
+        require(0<len(cmake_version)<128,'Official SDK CMake executable version output absent or excessive')
+        print('Verified official SDK CMake package/executable/Ninja:',cmake_version)
         require((sdk/'platforms/android-36/android.jar').is_file() and (sdk/'build-tools/36.0.0/aapt2').is_file(),'SDK missing')
         require('gradle-9.9.2-' in Path('gradle/wrapper/gradle-wrapper.properties').read_text(),'Gradle wrapper mismatch')
         require("classpath 'com.android.tools.build:gradle:9.5.2'" in Path('build.gradle').read_text(),'AGP mismatch')
         require('version "17' in subprocess.check_output(['java','-version'],stderr=subprocess.STDOUT,text=True),'JDK mismatch')
         inputs={n:cmd('git','hash-object',n) for n in ('build.gradle','settings.gradle','gradle/wrapper/gradle-wrapper.properties','.gitmodules','TMessagesProj/jni/CMakeLists.txt','TMessagesProj/build.gradle','TMessagesProj_AppStandalone/build.gradle','gradle.properties')}
         require(inputs['TMessagesProj/jni/CMakeLists.txt']=='607006ba680dce0814323ba6c6e354cf50f43728','Native CMakeLists changed')
-        toolchain={'ndk':'27.2.12479018','cmake':'3.22.1','sdk':'36','build_tools':'36.0.0','gradle':'9.9.2','agp':'9.5.2','jdk_major':17,'clang_sha256':sha(binpath/'clang'),'strip_sha256':sha(binpath/'llvm-strip'),'readelf_sha256':sha(binpath/'llvm-readelf'),'cmake_sha256':sha(cmake/'bin/cmake'),'ninja_sha256':sha(cmake/'bin/ninja')}
+        toolchain={'ndk':'27.2.12479018','cmake':'3.22.1','sdk':'36','build_tools':'36.0.0','gradle':'9.9.2','agp':'9.5.2','jdk_major':17,'clang_sha256':sha(binpath/'clang'),'strip_sha256':sha(binpath/'llvm-strip'),'readelf_sha256':sha(binpath/'llvm-readelf'),'cmake_sha256':cmake_hash,'ninja_sha256':ninja_hash,'cmake_executable_version':cmake_version,'cmake_sdk_archive_sha256':'9196644852a978012caf7a4067ba1898debf6cc204c3341562771e31080d6869'}
         expected={'schema':1,'source_repo':repo,'source_sha':source,'source_tree':'7a0f1746d601dcddea3f9238b1d05a49551031cf','native_tree':'1a0c13d74bd8e3137a1b885fdedb18812fecb18d','submodules_sha256':submodules,'submodule_count':len(records),'inputs':inputs,'toolchain':toolchain,'variant':'standalone','cmake_build_type':'RelWithDebInfo','abi':'arm64-v8a','android_platform':'android-23','android_stl':'c++_static','targets':['tmessages.49','twidget'],'strip_mode':'--strip-unneeded'}
         LIBS=('libtmessages.49.so','libtwidget.so')
         sysroot=ndk/'toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/23'
@@ -872,14 +894,25 @@ jobs:
         submodules=hashlib.sha256(json.dumps(sorted(records),separators=(',',':')).encode()).hexdigest()
         sdk=Path(os.environ.get('ANDROID_HOME') or os.environ['ANDROID_SDK_ROOT']).resolve();ndk=sdk/'ndk/27.2.12479018';cmake=sdk/'cmake/3.22.1';binpath=ndk/'toolchains/llvm/prebuilt/linux-x86_64/bin'
         require(re.search(r'^Pkg.Revision\s*=\s*27\.2\.12479018\s*$',(ndk/'source.properties').read_text(),re.M),'NDK revision mismatch')
-        require(cmd(str(cmake/'bin/cmake'),'--version').splitlines()[0]=='cmake version 3.22.1','CMake version mismatch')
+        # Google SDK repository2-1.xml cmake;3.22.1 Linux archive:
+        # fd0a48b4a758310df8c7aa51f59840ed48fe7ed8 SHA1, verified 22,308,647 bytes,
+        # SHA256 9196644852a978012caf7a4067ba1898debf6cc204c3341562771e31080d6869.
+        # Android uses package revision 3.22.1 but executable embeds 3.22.1-g37088a8.
+        cmake_props=dict((k.strip(),v.strip()) for k,v in (line.split('=',1) for line in (cmake/'source.properties').read_text().splitlines() if '=' in line))
+        require(cmake_props.get('Pkg.Revision')=='3.22.1' and cmake_props.get('Pkg.Path')=='cmake;3.22.1','CMake SDK package revision/path mismatch')
+        cmake_hash=sha(cmake/'bin/cmake');ninja_hash=sha(cmake/'bin/ninja')
+        require(cmake_hash=='c8c39aee0443330e9b1866e1d85cc2405a4eec5dfbb468c5017c3eaecb4964f5','CMake executable differs from official SDK archive')
+        require(ninja_hash=='6fa84be1efc3ab25d1cf397d0bb35891e5f99316a35d89cd8c04be5898730174','Ninja executable differs from official SDK archive')
+        cmake_version=cmd(str(cmake/'bin/cmake'),'--version').splitlines()[0]
+        require(0<len(cmake_version)<128,'Official SDK CMake executable version output absent or excessive')
+        print('Verified official SDK CMake package/executable/Ninja:',cmake_version)
         require((sdk/'platforms/android-36/android.jar').is_file() and (sdk/'build-tools/36.0.0/aapt2').is_file(),'SDK missing')
         require('gradle-9.9.2-' in Path('gradle/wrapper/gradle-wrapper.properties').read_text(),'Gradle wrapper mismatch')
         require("classpath 'com.android.tools.build:gradle:9.5.2'" in Path('build.gradle').read_text(),'AGP mismatch')
         require('version "17' in subprocess.check_output(['java','-version'],stderr=subprocess.STDOUT,text=True),'JDK mismatch')
         inputs={n:cmd('git','hash-object',n) for n in ('build.gradle','settings.gradle','gradle/wrapper/gradle-wrapper.properties','.gitmodules','TMessagesProj/jni/CMakeLists.txt','TMessagesProj/build.gradle','TMessagesProj_AppStandalone/build.gradle','gradle.properties')}
         require(inputs['TMessagesProj/jni/CMakeLists.txt']=='607006ba680dce0814323ba6c6e354cf50f43728','Native CMakeLists changed')
-        toolchain={'ndk':'27.2.12479018','cmake':'3.22.1','sdk':'36','build_tools':'36.0.0','gradle':'9.9.2','agp':'9.5.2','jdk_major':17,'clang_sha256':sha(binpath/'clang'),'strip_sha256':sha(binpath/'llvm-strip'),'readelf_sha256':sha(binpath/'llvm-readelf'),'cmake_sha256':sha(cmake/'bin/cmake'),'ninja_sha256':sha(cmake/'bin/ninja')}
+        toolchain={'ndk':'27.2.12479018','cmake':'3.22.1','sdk':'36','build_tools':'36.0.0','gradle':'9.9.2','agp':'9.5.2','jdk_major':17,'clang_sha256':sha(binpath/'clang'),'strip_sha256':sha(binpath/'llvm-strip'),'readelf_sha256':sha(binpath/'llvm-readelf'),'cmake_sha256':cmake_hash,'ninja_sha256':ninja_hash,'cmake_executable_version':cmake_version,'cmake_sdk_archive_sha256':'9196644852a978012caf7a4067ba1898debf6cc204c3341562771e31080d6869'}
         expected={'schema':1,'source_repo':repo,'source_sha':source,'source_tree':'7a0f1746d601dcddea3f9238b1d05a49551031cf','native_tree':'1a0c13d74bd8e3137a1b885fdedb18812fecb18d','submodules_sha256':submodules,'submodule_count':len(records),'inputs':inputs,'toolchain':toolchain,'variant':'standalone','cmake_build_type':'RelWithDebInfo','abi':'arm64-v8a','android_platform':'android-23','android_stl':'c++_static','targets':['tmessages.49','twidget'],'strip_mode':'--strip-unneeded'}
         LIBS=('libtmessages.49.so','libtwidget.so')
         sysroot=ndk/'toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/23'
